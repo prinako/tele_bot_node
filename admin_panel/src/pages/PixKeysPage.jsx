@@ -56,6 +56,9 @@ export default function PixKeysPage() {
             render: (key) => (
               <input
                 aria-label={`PIX key for ${key.owner?.displayName || key.owner?.username || key.telegramId}`}
+                // Task 11: same limit the backend enforces (it counts characters;
+                // maxLength counts UTF-16 units, so it is never looser).
+                maxLength={140}
                 value={editing[key.id] ?? ""}
                 onChange={(event) =>
                   setEditing((items) => ({
