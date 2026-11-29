@@ -23,6 +23,8 @@ This policy was selected for the project: creators manage their bills, members m
 | Register/update standalone PIX key | All | Own | Own | Own |
 | Manage user flags, banks, topic settings | Yes | No | No | No |
 
+The bulk member-payment request (`PATCH /api/agenda/:id/members`) follows the two payment rows above for every entry it contains; a non-creator batch naming anyone else is denied as a whole.
+
 PIX values already attached to a bill are visible to users authorized to read that bill. The standalone PIX directory remains admin-only. A creator cannot move a bill into a group they do not belong to. Ordinary-user bill/PIX creation overwrites submitted identity fields with the authenticated actor.
 
 Blocked Telegram users cannot execute business operations, even if `is_admin=true`. Observational registration still runs so an admin can discover and allow a new user. New registrations outside `ALLOWED_USERS`/`ADMIN_USERS` start blocked. Existing stored flags are not overwritten during upsert.
