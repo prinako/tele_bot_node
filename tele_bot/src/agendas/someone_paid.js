@@ -1,16 +1,12 @@
-// const {updateAgendaPayment, getAgendaPaymentById } = require('../api/backendClient.js');
-// const agendaFormatter = require('../utilities/agenda_formatter.js');
-// const allAgendaAsKeyboard = require('../utilities/all_agenda_as_keyboard.js');
-
+import agendaFormatter from "../utilities/agenda_formatter.js";
+import allAgendaAsKeyboard from "../utilities/all_agenda_as_keyboard.js";
+import getMemberName from "../utilities/get_member_name.js";
 import {
   getAgendaPaymentById,
+  getCurrentUser,
   getBotInstallation,
   updateAgendaPayment,
 } from "../api/backendClient.js";
-import agendaFormatter, {
-  getAgendaMemberDisplayName,
-} from "../utilities/agenda_formatter.js";
-import allAgendaAsKeyboard from "../utilities/all_agenda_as_keyboard.js";
 
 class SomeonePaid {
   /**
@@ -22,6 +18,7 @@ class SomeonePaid {
     this.bot = bot;
     this._selectedAgendaId = "";
     this._members = [];
+    this.stage = "bill";
   }
 
   get selectedAgendaId() {
@@ -44,6 +41,8 @@ class SomeonePaid {
    * @return {Promise<void>}
    */
   async addWhoPaid(msg) {
+    this.actorId = msg.from.id;
+    this.isAdmin = (await getCurrentUser()).role === "admin";
     await this.getAllAgendasKeyboard(msg);
   }
 
@@ -76,7 +75,7 @@ class SomeonePaid {
     const memberButtons = this.members
       .filter((member) => member.isResponsible !== false)
       .map((member) => [{
-        text: `${getAgendaMemberDisplayName(member)} ${
+        text: `${getMemberName(member)} ${
           member.isPaid ? "✅" : "❌"
         }`,
         callback_data: `member_${member.telegramId}`,
@@ -131,7 +130,7 @@ class SomeonePaid {
 
       const installation = await getBotInstallation(updateAgenda.chatId).catch(
         (error) => {
-          console.error(error);
+          console.error("Operation failed", { code: error.code, status: error.status });
           return null;
         },
       );
@@ -157,6 +156,8 @@ class SomeonePaid {
    * Handles callback queries from the user.
    * @param {Object} callbackQuery - The callback query object sent by the user.
    */
+  handleCallback(query) { return this.handlePaid(query); }
+
   async handlePaid(callbackQuery) {
     const msg = callbackQuery.message;
     const data = callbackQuery.data;
@@ -166,7 +167,10 @@ class SomeonePaid {
 
       const result = await getAgendaPaymentById(this.selectedAgendaId);
       if (result) {
-        this.members = result.members;
+        this.members = this.isAdmin || Number(result.senderId) === Number(this.actorId)
+          ? result.members
+          : result.members.filter((member) => Number(member.telegramId) === Number(this.actorId));
+        this.stage = "members";
         this.resend(msg);
       }
       return;
@@ -190,10 +194,12 @@ class SomeonePaid {
           isPaid: true,
         }));
         await this.addToDatabase(callbackQuery);
-        break;
+        this.stage = "complete";
+        return true;
       case "done":
         await this.addToDatabase(callbackQuery);
-        break;
+        this.stage = "complete";
+        return true;
     }
   }
 

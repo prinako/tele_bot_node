@@ -1,6 +1,6 @@
+import { moneyToCents, formatCents, equalShareCents } from "../utils/money.js";
 import { getClient, query } from "../db/postgres.js";
 import {
-  findUserByTelegramId,
   upsertUser,
 } from "./users.repository.js";
 import {
@@ -44,6 +44,10 @@ function uniqueByTelegramId(users) {
   return uniqueUsers;
 }
 
+/**
+ * @param {Object} data - The data to resolve the responsible users.
+ * @return {Array|null} The responsible users or null.
+ */
 function explicitResponsibleUsers(data) {
   const explicit = data.responsibleUserIds || data.responsibleTelegramIds ||
     data.members;
@@ -65,20 +69,10 @@ function explicitResponsibleUsers(data) {
   return null;
 }
 
-function parseMoney(value) {
-  if (typeof value === "number") {
-    return value;
-  }
-
-  const normalized = String(value ?? "")
-    .replace(/[^\d,.-]/g, "")
-    .replace(/\.(?=\d{3}(\D|$))/g, "")
-    .replace(",", ".");
-
-  const amount = Number(normalized);
-  return Number.isFinite(amount) ? amount : 0;
-}
-
+/**
+ * @param {number|string} value - The value to parse as due date.
+ * @return {string} The parsed due date.
+ */
 function parseDueDate(value) {
   const text = String(value ?? "");
   const brazilianDate = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -90,12 +84,20 @@ function parseDueDate(value) {
   return text;
 }
 
+/**
+ * @param {Object} row - The row to map the agenda.
+ * @return {Object} The mapped agenda.
+ */
 function mapAgenda(row) {
   if (!row) {
     return row;
   }
 
   const members = Array.isArray(row.members) ? row.members.map(mapMember) : [];
+  const total = moneyToCents(row.total_amount, { allowZero: true });
+  const allocated = members.filter((member) => member.isResponsible !== false)
+    .reduce((sum, member) => sum + moneyToCents(member.amountShare ?? "0", { allowZero: true }), 0n);
+  const surplus = allocated > total ? allocated - total : 0n;
 
   return {
     _id: row.id,
@@ -110,6 +112,8 @@ function mapAgenda(row) {
     amount: row.total_amount === null || row.total_amount === undefined
       ? null
       : String(row.total_amount),
+    allocatedAmount: formatCents(allocated),
+    surplusAmount: formatCents(surplus),
     description: row.description,
     pixKeyId: row.pix_key_id,
     pix: row.pix,
@@ -123,6 +127,11 @@ function mapAgenda(row) {
   };
 }
 
+/**
+ * @param {Object} data - The data to build the update.
+ * @param {Object} columnMap - The column map.
+ * @return {Object|null} The build update.
+ */
 function buildUpdate(data, columnMap) {
   const entries = Object.entries(data)
     .filter(([field]) =>
@@ -142,7 +151,7 @@ function buildUpdate(data, columnMap) {
     }
 
     if (field === "amount") {
-      return parseMoney(value);
+      return formatCents(moneyToCents(value));
     }
 
     return value;
@@ -154,6 +163,12 @@ function buildUpdate(data, columnMap) {
   };
 }
 
+/**
+ * @param {Object} db - The database client.
+ * @param {Object} data - The data to resolve the responsible users.
+ * @param {Object} creator - The creator user.
+ * @return {Promise<Array>} The resolved responsible users.
+ */
 async function resolveResponsibleUsers(db, data, creator) {
   const explicitUsers = explicitResponsibleUsers(data);
   if (explicitUsers) {
@@ -203,6 +218,12 @@ async function resolveResponsibleUsers(db, data, creator) {
   return creator ? [creator] : [];
 }
 
+/**
+ * @param {Object} db - The database client.
+ * @param {number} telegramUserId - The Telegram user id.
+ * @param {number} chatId - The chat id.
+ * @return {Promise<boolean>} True if the user belongs to the chat, false otherwise.
+ */
 async function userBelongsToBotInstallationChat(db, telegramUserId, chatId) {
   const result = await db.query(
     `SELECT 1
@@ -220,6 +241,12 @@ async function userBelongsToBotInstallationChat(db, telegramUserId, chatId) {
   return result.rowCount > 0;
 }
 
+/**
+ * @param {Object} db - The database client.
+ * @param {number} telegramChatId - The Telegram chat id.
+ * @param {Array} users - The users to filter.
+ * @return {Promise<Array>} The filtered users.
+ */
 async function filterUsersByBotInstallationChatId(db, telegramChatId, users) {
   const telegramIds = uniqueByTelegramId(users).map((user) =>
     Number(user.telegram_id)
@@ -248,6 +275,11 @@ async function filterUsersByBotInstallationChatId(db, telegramChatId, users) {
   return result.rows;
 }
 
+/**
+ * @param {Object} db - The database client.
+ * @param {Object} data - The data to resolve the bank.
+ * @return {Promise<Object|null>} The resolved bank or null.
+ */
 async function resolveBank(db, data) {
   if (data.bankId) {
     const result = await db.query(
@@ -274,6 +306,11 @@ async function resolveBank(db, data) {
   return null;
 }
 
+/**
+ * @param {Object} db - The database client.
+ * @param {number} id - The id of the agenda.
+ * @return {Promise<Object|null>} The agenda row or null.
+ */
 async function getAgendaRow(db, id) {
   const result = await db.query(
     `SELECT
@@ -293,7 +330,7 @@ async function getAgendaRow(db, id) {
                         'is_responsible', apm.is_responsible,
                         'is_paid', apm.is_paid,
                         'paid_at', apm.paid_at,
-                        'amount_share', apm.amount_share,
+                        'amount_share', apm.amount_share::text,
                         'created_at', apm.created_at,
                         'updated_at', apm.updated_at
                     )
@@ -317,6 +354,7 @@ async function getAgendaRow(db, id) {
  * Inserts a new agenda payment.
  * @param {Object} data - The data to insert.
  * @param {Function} next - Callback called with the inserted agenda or false.
+ * @return {Promise<Object|boolean>} The inserted agenda or false.
  */
 async function insetAgendaPayment(data, next) {
   const db = await getClient();
@@ -324,6 +362,7 @@ async function insetAgendaPayment(data, next) {
   try {
     await db.query("BEGIN");
 
+    const totalCents = moneyToCents(data.amount);
     const creator = await upsertUser(db, data);
     if (data.chatId) {
       const canCreate = await userBelongsToBotInstallationChat(
@@ -382,7 +421,7 @@ async function insetAgendaPayment(data, next) {
         data.topicId ?? null,
         parseDueDate(data.date),
         data.title,
-        parseMoney(data.amount),
+        formatCents(totalCents),
         data.description,
         pixKey.rows[0]?.id ?? null,
         data.pix,
@@ -393,9 +432,7 @@ async function insetAgendaPayment(data, next) {
 
     const agenda = agendaResult.rows[0];
     const responsibleUsers = await resolveResponsibleUsers(db, data, creator);
-    const amountShare = responsibleUsers.length > 0
-      ? parseMoney(data.amount) / responsibleUsers.length
-      : null;
+    const amountShare = formatCents(equalShareCents(totalCents, responsibleUsers.length));
 
     for (const user of responsibleUsers) {
       await db.query(
@@ -428,7 +465,7 @@ async function insetAgendaPayment(data, next) {
     return next(mapAgenda(inserted));
   } catch (err) {
     await db.query("ROLLBACK");
-    console.log(err);
+    console.error("Database operation failed", { code: err.code });
     if (err.status) {
       return next({ error: err.message, status: err.status });
     }
@@ -441,7 +478,7 @@ async function insetAgendaPayment(data, next) {
 /**
  * Retrieves unpaid agenda payments by responsible Telegram user.
  * @param {number} senderId - The Telegram user id to search for.
- * @return {Promise<Array|boolean>} Matching agenda payments or false.
+ * @return {Promise<Array|{ error: string, status: number }>} The matching agenda payments or false.
  */
 async function getAllAgendaPaymentBySender(senderId) {
   try {
@@ -451,14 +488,8 @@ async function getAllAgendaPaymentBySender(senderId) {
              JOIN users creator ON creator.id = ap.created_by_user_id
              LEFT JOIN agenda_payment_members apm ON apm.agenda_payment_id = ap.id
              LEFT JOIN users member_user ON member_user.id = apm.user_id
-             WHERE (
-                creator.telegram_id = $1
-                OR (
-                    member_user.telegram_id = $1
-                    AND apm.is_responsible = TRUE
-                )
-             )
-               AND ap.is_fully_paid = FALSE
+             WHERE (creator.telegram_id = $1 OR (member_user.telegram_id = $1 AND apm.is_responsible = TRUE))
+              AND ap.is_fully_paid = FALSE
              ORDER BY ap.created_at ASC`,
       [senderId],
     );
@@ -468,10 +499,11 @@ async function getAllAgendaPaymentBySender(senderId) {
     );
     return rows.filter(Boolean);
   } catch (error) {
-    console.error("Error occurred during query:", error);
+    console.error("Error occurred during query:", { code: error.code, status: error.status });
     return false;
   }
 }
+
 
 /**
  * Retrieves all unpaid agenda payments.
@@ -491,7 +523,7 @@ async function getAllAgendaPayment(next) {
     );
     return next(rows.filter(Boolean));
   } catch (err) {
-    console.log(err);
+    console.error("Database operation failed", { code: err.code });
     return next(false);
   }
 }
@@ -513,7 +545,7 @@ async function getAgendaPaymentById(id) {
   try {
     return mapAgenda(await getAgendaRow({ query }, id)) || false;
   } catch (error) {
-    console.error("Error occurred during query:", error);
+    console.error("Error occurred during query:", { code: error.code, status: error.status });
     return false;
   }
 }
@@ -543,7 +575,7 @@ async function deleteAgendaPayment(id) {
     return mapAgenda(row) || false;
   } catch (error) {
     await db.query("ROLLBACK");
-    console.error("Error occurred during query:", error);
+    console.error("Error occurred during query:", { code: error.code, status: error.status });
     return false;
   } finally {
     db.release();
@@ -559,102 +591,81 @@ async function deleteAgendaPayment(id) {
  */
 async function updateAgendaPayment(id, data, senderId = null) {
   const db = await getClient();
-
   try {
     await db.query("BEGIN");
-
-    if (Object.prototype.hasOwnProperty.call(data, "isPaid")) {
-      const targetTelegramId = data.telegramId || data.senderId || senderId;
-      if (targetTelegramId) {
-        const updated = await setMemberPaid(
-          db,
-          id,
-          targetTelegramId,
-          data.isPaid,
-        );
-        if (!updated) {
-          await db.query("ROLLBACK");
-          return false;
-        }
-      } else {
-        await db.query(
-          `UPDATE agenda_payment_members
-                     SET
-                        is_paid = $2,
-                        paid_at = CASE WHEN $2 THEN NOW() ELSE NULL END,
-                        updated_at = NOW()
-                     WHERE agenda_payment_id = $1
-                       AND is_responsible = TRUE`,
-          [id, data.isPaid],
-        );
-        await updateFullPaymentState(db, id);
-      }
+    // All payment and allocation writes take the parent lock first.
+    const locked = await db.query("SELECT * FROM agenda_payments WHERE id = $1 FOR UPDATE", [id]);
+    const agenda = locked.rows[0];
+    if (!agenda) {
+      await db.query("ROLLBACK");
+      return false;
     }
 
-    if (
-      Array.isArray(data.members) || Array.isArray(data.responsibleUserIds) ||
-      Array.isArray(data.responsibleTelegramIds)
-    ) {
-      const creator = await findUserByTelegramId(
-        db,
-        data.senderId || data.telegramId || senderId,
-      );
-      const agenda = await getAgendaRow(db, id);
-      const members = await resolveResponsibleUsers(
-        db,
-        { ...data, chatId: data.chatId ?? agenda?.chat_id },
-        creator,
-      );
-      const amountShare = members.length > 0
-        ? parseMoney(agenda.total_amount) / members.length
-        : null;
-
-      await db.query(
-        `UPDATE agenda_payment_members
-                 SET
-                    is_responsible = FALSE,
-                    updated_at = NOW()
-                 WHERE agenda_payment_id = $1`,
-        [id],
-      );
-
-      for (const user of members) {
-        await db.query(
-          `INSERT INTO agenda_payment_members (
-                        agenda_payment_id,
-                        user_id,
-                        is_responsible,
-                        amount_share
-                    ) VALUES ($1, $2, TRUE, $3)
-                    ON CONFLICT (agenda_payment_id, user_id)
-                    DO UPDATE SET
-                        is_responsible = TRUE,
-                        amount_share = EXCLUDED.amount_share,
-                        updated_at = NOW()`,
-          [id, user.id, amountShare],
-        );
+    const memberFields = ["members", "responsibleUserIds", "responsibleTelegramIds"];
+    const changingMembers = memberFields.some((field) => Object.hasOwn(data, field));
+    const changingAmount = Object.hasOwn(data, "amount");
+    if (changingMembers || changingAmount) {
+      const paid = await db.query(`SELECT 1 FROM agenda_payment_members
+        WHERE agenda_payment_id = $1 AND is_responsible = TRUE AND is_paid = TRUE LIMIT 1`, [id]);
+      if (paid.rowCount) {
+        throw Object.assign(new Error("Mark all responsible payments unpaid before editing the amount or members"), { status: 409, code: "PAID_SHARE_EDIT" });
       }
-
+      const total = moneyToCents(changingAmount ? data.amount : agenda.total_amount);
+      let members;
+      if (changingMembers) {
+        for (const field of memberFields) {
+          if (Object.hasOwn(data, field) && (!Array.isArray(data[field]) || !data[field].length)) {
+            throw Object.assign(new Error("Select at least one responsible member"), { status: 400 });
+          }
+        }
+        if (!explicitResponsibleUsers(data)?.length) {
+          throw Object.assign(new Error("Invalid responsible members"), { status: 400 });
+        }
+        members = await resolveResponsibleUsers(db, { ...data, chatId: data.chatId ?? agenda.chat_id }, null);
+      } else {
+        const result = await db.query(`SELECT user_id AS id FROM agenda_payment_members
+          WHERE agenda_payment_id = $1 AND is_responsible = TRUE`, [id]);
+        members = result.rows;
+      }
+      const share = formatCents(equalShareCents(total, members.length));
+      if (changingMembers) {
+        await db.query(`UPDATE agenda_payment_members SET is_responsible = FALSE, updated_at = NOW()
+          WHERE agenda_payment_id = $1`, [id]);
+      }
+      for (const user of members) {
+        await db.query(`INSERT INTO agenda_payment_members (agenda_payment_id, user_id, is_responsible, amount_share)
+          VALUES ($1, $2, TRUE, $3)
+          ON CONFLICT (agenda_payment_id, user_id) DO UPDATE SET
+            is_responsible = TRUE, amount_share = EXCLUDED.amount_share, updated_at = NOW()`, [id, user.id, share]);
+      }
       await updateFullPaymentState(db, id);
     }
 
     const update = buildUpdate(data, agendaColumnMap);
     if (update) {
-      await db.query(
-        `UPDATE agenda_payments
-                 SET ${update.setSql}
-                 WHERE id = $${update.values.length + 1}`,
-        [...update.values, id],
-      );
+      await db.query(`UPDATE agenda_payments SET ${update.setSql} WHERE id = $${update.values.length + 1}`, [...update.values, id]);
     }
-
-    const updatedAgenda = await getAgendaRow(db, id);
+    if (Object.hasOwn(data, "isPaid")) {
+      const target = data.telegramId || data.senderId || senderId;
+      if (target) {
+        if (!await setMemberPaid(db, id, target, data.isPaid)) {
+          await db.query("ROLLBACK");
+          return false;
+        }
+      } else {
+        await db.query(`UPDATE agenda_payment_members SET is_paid = $2,
+          paid_at = CASE WHEN $2 THEN NOW() ELSE NULL END, updated_at = NOW()
+          WHERE agenda_payment_id = $1 AND is_responsible = TRUE`, [id, data.isPaid]);
+        await updateFullPaymentState(db, id);
+      }
+    }
+    const updated = await getAgendaRow(db, id);
     await db.query("COMMIT");
-
-    return mapAgenda(updatedAgenda) || false;
+    return mapAgenda(updated) || false;
   } catch (error) {
     await db.query("ROLLBACK");
-    console.error("Error occurred during query:", error);
+    if (error.status) throw error;
+    console.error("Error occurred during query:", { code: error.code });
     return false;
   } finally {
     db.release();

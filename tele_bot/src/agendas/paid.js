@@ -1,18 +1,16 @@
-// const allAgendaAsKeyboard = require("../utilities/all_agenda_as_keyboard");
-// const agendaFormatter = require("../utilities/agenda_formatter");
-
+import allAgendaAsKeyboard from "../utilities/all_agenda_as_keyboard.js";
+import agendaFormatter from "../utilities/agenda_formatter.js";
 import {
   getBotInstallation,
   updateAgendaPayment,
 } from "../api/backendClient.js";
-import allAgendaAsKeyboard from "../utilities/all_agenda_as_keyboard.js";
-import agendaFormatter from "../utilities/agenda_formatter.js";
 
 class paid {
   constructor(bot) {
     this.bot = bot;
 
     this._selectedAgendaId = "";
+    this.stage = "bill";
   }
 
   get selectedAgendaId() {
@@ -69,7 +67,7 @@ class paid {
 
       const installation = await getBotInstallation(updateAgenda.chatId).catch(
         (error) => {
-          console.error(error);
+          console.error("Operation failed", { code: error.code, status: error.status });
           return null;
         },
       );
@@ -88,6 +86,8 @@ class paid {
     // })
   }
 
+  handleCallback(query) { return this.handlePaid(query); }
+
   async handlePaid(callbackQuery) {
     const userId = callbackQuery.from.id;
     const data = callbackQuery.data;
@@ -96,9 +96,9 @@ class paid {
     if (data.startsWith("paid_")) {
       this.selectedAgendaId = data.split("_")[1];
 
-      await this.addToDatabase(callbackQuery, {
-        isPaid: true,
-      });
+      await this.addToDatabase(callbackQuery, { isPaid: true });
+      this.stage = "complete";
+      return true;
     }
   }
 }

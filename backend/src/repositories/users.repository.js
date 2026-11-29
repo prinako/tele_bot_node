@@ -2,12 +2,9 @@ import { getClient, query } from "../db/postgres.js";
 
 function telegramDisplayName(user = {}) {
   return user.displayName ||
-    user.display_name ||
-    [user.firstName || user.first_name, user.lastName || user.last_name].filter(
-      Boolean,
-    ).join(" ") ||
+    [user.firstName, user.lastName].filter(Boolean).join(" ") ||
     user.username ||
-    String(user.telegramId || user.telegram_id || user.senderId || "");
+    String(user.firstName || "");
 }
 
 function userPayloadFromData(data = {}) {
@@ -26,7 +23,7 @@ function userPayloadFromData(data = {}) {
       lastName: source.last_name ?? source.lastName ?? data.lastName,
       username: source.username ?? data.username,
       telegramId,
-    }),
+    }) || null,
   };
 }
 
@@ -107,7 +104,7 @@ async function upsertUser(db, data = {}) {
       user.lastName,
       user.displayName,
       adminTelegramIds().includes(Number(user.telegramId)),
-      allowedIds.length === 0 || allowedIds.includes(Number(user.telegramId)),
+      allowedIds.includes(Number(user.telegramId)) || adminTelegramIds().includes(Number(user.telegramId)),
     ],
   );
 
@@ -135,8 +132,30 @@ async function findUserByTelegramId(db, telegramId) {
   return result.rows[0] || null;
 }
 
+async function findUsersByTelegramIds(db, telegramIds) {
+  const ids = Array.isArray(telegramIds) ? telegramIds : [telegramIds];
+
+  if (ids.length === 0) {
+    return [];
+  }
+
+  const result = await db.query(
+    `SELECT *
+       FROM users
+      WHERE telegram_id = ANY($1::bigint[])`,
+    [ids],
+  );
+
+  return result.rows;
+}
+
 async function getUserByTelegramId(telegramId) {
   return mapUser(await findUserByTelegramId({ query }, telegramId));
+}
+
+async function getUsersByTelegramIds(telegramIds) {
+  const ids = Array.isArray(telegramIds) ? telegramIds : String(telegramIds).split(",");
+  return (await findUsersByTelegramIds({ query }, ids)).map(mapUser);
 }
 
 async function getAllUsers() {
@@ -202,6 +221,7 @@ export {
   getAllowedUsers,
   getAllUsers,
   getUserByTelegramId,
+  getUsersByTelegramIds,
   mapUser,
   telegramDisplayName,
   updateUserByTelegramId,
