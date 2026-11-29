@@ -18,7 +18,18 @@ export function dueDateOrdinal(value) {
   return null;
 }
 
-export function belemTodayOrdinal(now) {
+export function belemToday(now) {
   const parts = Object.fromEntries(belemDate.formatToParts(now).map(part => [part.type, part.value]));
-  return ordinal(Number(parts.year), Number(parts.month), Number(parts.day));
+  return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day) };
+}
+
+export function belemTodayOrdinal(now) {
+  const { year, month, day } = belemToday(now);
+  return ordinal(year, month, day);
+}
+
+// A month earlier than the current Belem month refers to next year's occurrence.
+// The current month stays in this year; callers offer only its remaining days.
+export function nextDueYear(month, today) {
+  return month < today.month ? today.year + 1 : today.year;
 }
