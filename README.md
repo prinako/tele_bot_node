@@ -370,17 +370,18 @@ tested it. Keep credentials and local `.env` files out of commits.
 
 Read [AGENTS.md](AGENTS.md) for project conventions and the mapping of the six
 skills to backend, authentication, testing, PostgreSQL, Docker, and React work.
-Downloaded bundles in `.agents/skills/` are ignored by Git. After cloning, install
-Node.js/npm and Git, then run:
+Downloaded bundles in `.agents/skills/` and generated links in `.claude/skills/`
+are ignored by Git. After cloning, install Node.js/npm and Git, then run:
 
 ```bash
 bash scripts/setup-skills.sh
 ```
 
 The script can be called from any directory. It uses skills CLI `1.7.6` to restore
-only the six selections in `skills-lock.json` at project scope. It requires network
-access, skips existing bundles, and refuses to change the lockfile if upstream
-content differs. Preview missing downloads with:
+only the six selections in `skills-lock.json` at project scope. Downloads require
+network access. The script skips existing bundles, checks the hashes of restored
+bundles, and links the six skill directories into `.claude/skills/`. Preview
+missing downloads and links with:
 
 ```bash
 bash scripts/setup-skills.sh --dry-run
@@ -389,10 +390,12 @@ bash scripts/setup-skills.sh --dry-run
 Keep the setup script and `skills-lock.json` in source control. The lockfile records
 sources, skill paths and hashes, not immutable Git commits; if restoration reports
 upstream drift, review the new content before explicitly updating the lockfile.
-Codex discovers `.agents/skills/` on the next turn. Inspect the relevant `SKILL.md`,
-references and any bundled scripts before using them. No global install is needed;
-`telegram-bots` is excluded. The upstream React compiled guide's three broken
-relative cross-links have a workaround documented in [AGENTS.md](AGENTS.md).
+Codex discovers `.agents/skills/` on the next turn. In Claude Code, open a session
+in the checkout and use `/skills` to verify discovery, or invoke a skill directly
+with a command such as `/docker-expert`. `CLAUDE.md` imports the shared project
+instructions. Inspect the relevant `SKILL.md`, references and any bundled scripts
+before using them. The shared instructions document the workaround for the three
+broken links in the upstream React guide.
 
 ## License
 
