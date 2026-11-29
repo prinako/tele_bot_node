@@ -34,7 +34,8 @@ export default function agendaFormatter(agenda) {
     : `Pago ${agenda.isPaid ? " ✅" : "  ❌"}`;
 
   // Uppercase before escaping so entities such as &amp; are not turned into &AMP;.
-  return `⚠️⚠️ <b>ATTENTION ${escapeHtml(String(agenda.title ?? "").toUpperCase())} BILL</b> ⚠️⚠️\n\n` +
+  // Heading in Portuguese like the rest of the message (task 13).
+  return `⚠️⚠️ <b>ATENÇÃO: FATURA ${escapeHtml(String(agenda.title ?? "").toUpperCase())}</b> ⚠️⚠️\n\n` +
     `R$ ${escapeHtml(agenda.amount)} \n\n` +
     `Total das cotas: R$ ${escapeHtml(agenda.allocatedAmount ?? agenda.amount)}\n` +
     `Excedente de arredondamento: R$ ${escapeHtml(agenda.surplusAmount ?? "0.00")}\n\n` +

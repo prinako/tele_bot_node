@@ -1,5 +1,4 @@
 import allAgendaAsKeyboard from "../utilities/all_agenda_as_keyboard.js";
-import agendaFormatter from "../utilities/agenda_formatter.js";
 import { escapeHtml } from "../utilities/telegram_html.js";
 import {
   getBotInstallation,

@@ -46,7 +46,7 @@ export function createTelegramIntegration({ token, transportOptions, guardOption
     await client.sendMessage(msg.chat.id, "Operação cancelada", { message_thread_id: msg.message_thread_id });
   });
   
-  command("start", msg => client.sendMessage(msg.chat.id, "Please use /agenda to start the process.", {
+  command("start", msg => client.sendMessage(msg.chat.id, "Por favor, use /agenda para começar.", {
     message_thread_id: msg.message_thread_id,
   }));
   

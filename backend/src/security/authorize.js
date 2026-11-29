@@ -23,6 +23,9 @@ const INSTALLATION_READ = /^\/api\/bot-installations\/(-?\d+)(?:\/(users|topics)
 // /api/agenda/:id, /api/agenda/:id/members, /api/agenda/:id/members/:telegramId/(paid|unpaid)
 const AGENDA_RESOURCE = /^\/api\/agenda\/([^/]+)(?:\/members(?:\/(\d+)\/(paid|unpaid))?)?$/;
 const OWN_PAYMENT_FIELDS = ["isPaid", "telegramId", "senderId"];
+// Reminder history claim/release (task 14): scheduler only, see decideRequest.
+const REMINDER_CLAIM = /^\/api\/agenda\/[^/]+\/reminders$/;
+const REMINDER_RELEASE = /^\/api\/agenda\/[^/]+\/reminders\/[^/]+$/;
 
 const allow = (body) => (body === undefined ? { allow: true } : { allow: true, body });
 const deny = (message = "Permission denied") => ({ status: 403, error: message });
@@ -149,9 +152,11 @@ async function decideRequest(req, db) {
   const path = req.path.replace(/\/$/, "");
   const method = req.method === "HEAD" ? "GET" : req.method;
   if (method === "POST" && REGISTRATION_PATHS.has(path)) return allow();
-  // The scheduler has no delegated actor and can only read pending bills.
+  // The scheduler has no delegated actor: it may read pending bills and
+  // claim/release reminder history (task 14), nothing else. Telegram users
+  // (with an actor) are not given these reminder routes by any rule below.
   if (!req.auth.telegramId) {
-    return method === "GET" && path === "/api/agenda" ? allow() : deny("Telegram identity required");
+    return isSchedulerRequest(method, path) ? allow() : deny("Telegram identity required");
   }
   // Read current stored flags on every request; no permission cache.
   const result = await db.query("SELECT * FROM users WHERE telegram_id = $1", [req.auth.telegramId]);
@@ -160,6 +165,12 @@ async function decideRequest(req, db) {
   req.auth.user = user;
   if (user.is_admin) return allow();
   return decideForUser({ method, path, actor: req.auth.telegramId, user, body: req.body || {}, req, db });
+}
+
+function isSchedulerRequest(method, path) {
+  return (method === "GET" && path === "/api/agenda") ||
+    (method === "POST" && REMINDER_CLAIM.test(path)) ||
+    (method === "DELETE" && REMINDER_RELEASE.test(path));
 }
 
 function applyDecision(decision, req, res, next) {

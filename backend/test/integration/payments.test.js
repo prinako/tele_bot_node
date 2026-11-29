@@ -57,7 +57,8 @@ test("invalid edits roll back the amount and membership together", options, asyn
   assert.equal(original.amount, "10.00");
   assert.deepEqual(original.members.filter(m => m.isResponsible).map(m => m.telegramId).sort(), [111,222]);
   await assert.rejects(agenda.updateAgendaPayment(bill.id, {members:[]}), {status:400});
-  assert.equal(await agenda.updateAgendaPayment(bill.id, {amount:"12.00",members:[111,333],title:null}),false);
+  // Task 6: a NOT NULL violation is a 400 client error (previously false -> 404).
+  await assert.rejects(agenda.updateAgendaPayment(bill.id, {amount:"12.00",members:[111,333],title:null}), {status:400, code:"23502"});
   const rolledBack = await agenda.getAgendaPaymentById(bill.id);
   assert.equal(rolledBack.amount,"10.00");
   assert.deepEqual(rolledBack.members.filter(m=>m.isResponsible).map(m=>m.telegramId).sort(),[111,222]);
@@ -200,4 +201,115 @@ test("bulk payment controller returns 400 with the reason, and 404 for a missing
   const missing = response();
   await updatePayments({params:{id:"00000000-0000-0000-0000-000000000000"},body:{payments:[{telegramId:111,isPaid:true}]}},missing,next);
   assert.equal(missing.code,404);
+});
+
+// Task 9: batched list reads must return exactly what the old per-bill reads did.
+test("list endpoints match per-bill reads (same bills, fields, members and order)", options, async () => {
+  const bills = [await createBill("10.00",[111,222]), await createBill("9.99",[111,222,333]), await createBill("5.00",[222])];
+  await agenda.setAgendaMemberPayments(bills[0].id, [{telegramId:111,isPaid:true}]);
+  await agenda.setAgendaMemberPayments(bills[2].id, [{telegramId:222,isPaid:true}]); // fully paid -> not pending
+  const perBill = async (list) => Promise.all(list.map((bill) => agenda.getAgendaPaymentById(bill.id)));
+  const lists = {
+    admin: await agenda.getAllAgendaPaymentsForAdmin(),
+    pending: await agenda.getAllAgendaPayment((rows) => rows),
+    byUser222: await agenda.getAllAgendaPaymentBySender(222),
+    byUser333: await agenda.getAllAgendaPaymentBySender(333),
+  };
+  for (const [name, list] of Object.entries(lists)) {
+    assert.ok(list.length > 0, name);
+    assert.deepEqual(list, await perBill(list), `${name}: batched rows differ from single-bill reads`);
+  }
+  const ids = (list) => list.map((bill) => bill.id);
+  const [a, b, c] = ids(bills);
+  // Orders and filters are unchanged: admin newest first; others oldest first.
+  assert.deepEqual(ids(lists.admin).filter((id) => [a, b, c].includes(id)), [c, b, a]);
+  assert.deepEqual(ids(lists.pending).filter((id) => [a, b, c].includes(id)), [a, b]);
+  assert.deepEqual(ids(lists.byUser222).filter((id) => [a, b, c].includes(id)), [a, b]);
+  assert.deepEqual(ids(lists.byUser333).filter((id) => [a, b, c].includes(id)), [b]);
+});
+
+// Task 11: validation runs before the database; overdue bills stay editable.
+test("validated creation rejects invalid input with no rows, and overdue bills stay editable", options, async () => {
+  const service = await import("../../src/services/agenda.service.js");
+  const before = await db.query("SELECT count(*) FROM agenda_payments");
+  const input = { senderId: 111, chatId: -10, amount: "10.00", members: [111], title: "Disposable bill",
+    description: "Test", pix: "test-key", bank: "Inter", date: "01/12/2099" };
+  for (const bad of [{ date: "01/01/2020" }, { title: "t".repeat(101) }, { pix: "p".repeat(141) }, { date: "31/02/2099" }]) {
+    await assert.rejects(service.createAgendaPayment({ ...input, ...bad }), { status: 400, code: "INVALID_INPUT" });
+  }
+  assert.equal((await db.query("SELECT count(*) FROM agenda_payments")).rows[0].count, before.rows[0].count);
+  assert.ok((await service.createAgendaPayment(input)).id, "valid input is created");
+
+  // A bill stored before these rules, already overdue (inserted below the service).
+  const overdue = await agenda.insetAgendaPayment({ ...input, date: "01/01/2020" }, (value) => value);
+  const renamed = await service.updateAgenda(overdue.id, { title: "Renamed overdue bill" });
+  assert.equal(renamed.title, "Renamed overdue bill");
+  assert.equal(renamed.date, "01/01/2020", "its stored date is untouched");
+  await assert.rejects(service.updateAgenda(overdue.id, { date: "02/01/2020" }), { status: 400, code: "INVALID_INPUT" });
+});
+
+// Task 14: reminder history. Never duplicate; history is deleted with its bill.
+test("reminder claims: once per bill and day, releasable, atomic under concurrency", options, async () => {
+  const reminders = await import("../../src/repositories/reminders.repository.js");
+  const bill = await createBill();
+  assert.equal(await reminders.claimReminder(bill.id, "2026-11-29", 2), true, "first claim wins");
+  assert.equal(await reminders.claimReminder(bill.id, "2026-11-29", 2), false, "a rerun on the same day does not");
+  assert.equal(await reminders.claimReminder(bill.id, "2026-11-30", 1), true, "the next day is a new reminder");
+  await reminders.releaseReminder(bill.id, "2026-11-29");
+  assert.equal(await reminders.claimReminder(bill.id, "2026-11-29", 2), true, "a released claim can be retried");
+  await reminders.releaseReminder(bill.id, "2026-12-25"); // releasing nothing is fine
+
+  const other = await createBill();
+  const results = await Promise.all(Array.from({ length: 8 }, () => reminders.claimReminder(other.id, "2026-11-29", 0)));
+  assert.equal(results.filter(Boolean).length, 1, "exactly one concurrent claim wins");
+});
+
+test("reminder history is deleted with its bill and survives a schema re-apply", options, async () => {
+  const reminders = await import("../../src/repositories/reminders.repository.js");
+  const bill = await createBill();
+  await reminders.claimReminder(bill.id, "2026-11-29", 0);
+  const client = await db.getClient();
+  try { // the same whole-schema transaction backend startup runs
+    await client.query("BEGIN"); await client.query(await readFile(new URL("../../src/db/schema.sql", import.meta.url), "utf8")); await client.query("COMMIT");
+  } finally { client.release(); }
+  const kept = await db.query("SELECT days_left FROM agenda_reminder_deliveries WHERE agenda_payment_id=$1", [bill.id]);
+  assert.deepEqual(kept.rows, [{ days_left: 0 }], "existing history is untouched by startup");
+  await agenda.deleteAgendaPayment(bill.id);
+  const gone = await db.query("SELECT 1 FROM agenda_reminder_deliveries WHERE agenda_payment_id=$1", [bill.id]);
+  assert.equal(gone.rowCount, 0);
+  assert.equal(await reminders.claimReminder(bill.id, "2026-11-30", 0), null, "a deleted bill cannot be claimed");
+});
+
+test("reminder controller: 201/200 for claims, 404 for a missing bill, 400 for bad input, 204 for release", options, async () => {
+  const { claim, release } = await import("../../src/controllers/reminders.controller.js");
+  const bill = await createBill();
+  const call = async (handler, req) => {
+    const out = {};
+    const res = { status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; }, end() { return this; } };
+    await handler({ params: {}, body: {}, ...req }, res, (error) => assert.fail(`unexpected error ${error?.code}`));
+    return out;
+  };
+  assert.deepEqual(await call(claim, { params: { id: bill.id }, body: { reminderDate: "2026-11-29", daysLeft: 3 } }), { status: 201, body: { claimed: true } });
+  assert.deepEqual(await call(claim, { params: { id: bill.id }, body: { reminderDate: "2026-11-29", daysLeft: 3 } }), { status: 200, body: { claimed: false } });
+  assert.equal((await call(claim, { params: { id: "00000000-0000-0000-0000-000000000000" }, body: { reminderDate: "2026-11-29", daysLeft: 0 } })).status, 404);
+  for (const body of [{ reminderDate: "29/11/2026", daysLeft: 0 }, { reminderDate: "2026-02-30", daysLeft: 0 }, { reminderDate: "2026-11-29", daysLeft: 4 }, { reminderDate: "2026-11-29", daysLeft: "1" }, {}]) {
+    assert.equal((await call(claim, { params: { id: bill.id }, body })).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await call(release, { params: { id: bill.id, reminderDate: "2026-11-29" } })).status, 204);
+  assert.equal((await call(release, { params: { id: bill.id, reminderDate: "nope" } })).status, 400);
+});
+
+// Task 14 upgrade path: an existing database (all tables except the new one,
+// with data) gets the table from the normal startup schema, data untouched.
+test("upgrading an existing database adds reminder history without touching existing data", options, async () => {
+  const bill = await createBill();
+  await db.query("DROP TABLE agenda_reminder_deliveries"); // the pre-upgrade state
+  const before = await db.query("SELECT * FROM agenda_payments ORDER BY id");
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN"); await client.query(await readFile(new URL("../../src/db/schema.sql", import.meta.url), "utf8")); await client.query("COMMIT");
+  } finally { client.release(); }
+  assert.deepEqual((await db.query("SELECT * FROM agenda_payments ORDER BY id")).rows, before.rows);
+  const reminders = await import("../../src/repositories/reminders.repository.js");
+  assert.equal(await reminders.claimReminder(bill.id, "2026-11-29", 0), true, "the new table works after upgrade");
 });

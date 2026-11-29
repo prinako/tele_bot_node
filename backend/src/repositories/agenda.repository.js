@@ -1,5 +1,6 @@
 import { moneyToCents, formatCents, equalShareCents } from "../utils/money.js";
 import { getClient, query } from "../db/postgres.js";
+import { rethrowDatabaseError, toClientError } from "../db/errors.js";
 import {
   upsertUser,
 } from "./users.repository.js";
@@ -307,11 +308,15 @@ async function resolveBank(db, data) {
 }
 
 /**
- * @param {Object} db - The database client.
- * @param {number} id - The id of the agenda.
- * @return {Promise<Object|null>} The agenda row or null.
+ * Loads full bill rows (with members) for several ids in ONE query.
+ * Why (task 9, docs/codebase-analysis-tasks.md): list endpoints used to run this
+ * query once per bill (1 + N round trips). ANY($1::uuid[]) batches them.
+ * Rows come back in no particular order; callers that need one reorder.
+ * @param {Object} db - The database client (or { query } for the pool).
+ * @param {string[]} ids - Agenda payment ids.
+ * @return {Promise<Object[]>} The rows that exist.
  */
-async function getAgendaRow(db, id) {
+async function getAgendaRows(db, ids) {
   const result = await db.query(
     `SELECT
             ap.*,
@@ -342,12 +347,31 @@ async function getAgendaRow(db, id) {
          JOIN users creator ON creator.id = ap.created_by_user_id
          LEFT JOIN agenda_payment_members apm ON apm.agenda_payment_id = ap.id
          LEFT JOIN users u ON u.id = apm.user_id
-         WHERE ap.id = $1
+         WHERE ap.id = ANY($1::uuid[])
          GROUP BY ap.id, creator.telegram_id`,
-    [id],
+    [ids],
   );
 
-  return result.rows[0] || null;
+  return result.rows;
+}
+
+/**
+ * @param {Object} db - The database client.
+ * @param {number} id - The id of the agenda.
+ * @return {Promise<Object|null>} The agenda row or null.
+ */
+async function getAgendaRow(db, id) {
+  return (await getAgendaRows(db, [id]))[0] || null;
+}
+
+/**
+ * Mapped bills for the given ids, in the given order, with one detail query.
+ * A bill deleted between the id query and this one is skipped, as before.
+ */
+async function getAgendasInOrder(ids) {
+  if (ids.length === 0) return [];
+  const byId = new Map((await getAgendaRows({ query }, ids)).map((row) => [row.id, row]));
+  return ids.map((id) => byId.get(id)).filter(Boolean).map(mapAgenda);
 }
 
 /**
@@ -464,12 +488,17 @@ async function insetAgendaPayment(data, next) {
 
     return next(mapAgenda(inserted));
   } catch (err) {
-    await db.query("ROLLBACK");
+    // A lost connection can make ROLLBACK fail too; keep the original error.
+    await db.query("ROLLBACK").catch(() => {});
     console.error("Database operation failed", { code: err.code });
+    // Our own validation (403 group membership, 400 amount) keeps its reason.
     if (err.status) {
       return next({ error: err.message, status: err.status });
     }
-    return next(false);
+    // Bad request data (e.g. a null required field): existing 400 response.
+    if (toClientError(err)) return next(false);
+    // Anything else (outage, bug) is a server error, not "could not be created".
+    throw err;
   } finally {
     db.release();
   }
@@ -494,13 +523,10 @@ async function getAllAgendaPaymentBySender(senderId) {
       [senderId],
     );
 
-    const rows = await Promise.all(
-      result.rows.map((row) => getAgendaPaymentById(row.id)),
-    );
-    return rows.filter(Boolean);
+    return await getAgendasInOrder(result.rows.map((row) => row.id));
   } catch (error) {
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    // Previously false, which the bot showed as "you have no bills".
+    return rethrowDatabaseError(error);
   }
 }
 
@@ -518,13 +544,11 @@ async function getAllAgendaPayment(next) {
              ORDER BY created_at ASC`,
     );
 
-    const rows = await Promise.all(
-      result.rows.map((row) => getAgendaPaymentById(row.id)),
-    );
-    return next(rows.filter(Boolean));
+    return next(await getAgendasInOrder(result.rows.map((row) => row.id)));
   } catch (err) {
-    console.error("Database operation failed", { code: err.code });
-    return next(false);
+    // Previously next(false): the API answered 200 false and the reminder
+    // scheduler silently sent nothing.
+    return rethrowDatabaseError(err);
   }
 }
 
@@ -535,18 +559,15 @@ async function getAllAgendaPaymentsForAdmin() {
       ORDER BY created_at DESC`,
   );
 
-  const rows = await Promise.all(
-    result.rows.map((row) => getAgendaPaymentById(row.id)),
-  );
-  return rows.filter(Boolean);
+  return getAgendasInOrder(result.rows.map((row) => row.id));
 }
 
 async function getAgendaPaymentById(id) {
   try {
+    // false still means "no such bill" (404); errors are no longer folded into it.
     return mapAgenda(await getAgendaRow({ query }, id)) || false;
   } catch (error) {
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    return rethrowDatabaseError(error);
   }
 }
 
@@ -574,9 +595,8 @@ async function deleteAgendaPayment(id) {
 
     return mapAgenda(row) || false;
   } catch (error) {
-    await db.query("ROLLBACK");
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    await db.query("ROLLBACK").catch(() => {});
+    return rethrowDatabaseError(error);
   } finally {
     db.release();
   }
@@ -663,10 +683,10 @@ async function updateAgendaPayment(id, data, senderId = null) {
     await db.query("COMMIT");
     return mapAgenda(updated) || false;
   } catch (error) {
-    await db.query("ROLLBACK");
-    if (error.status) throw error;
-    console.error("Error occurred during query:", { code: error.code });
-    return false;
+    await db.query("ROLLBACK").catch(() => {});
+    // Validation errors (400/409) and bad data keep a 4xx status; anything else
+    // is a 500 instead of the former false -> 404 "not found".
+    return rethrowDatabaseError(error);
   } finally {
     db.release();
   }
@@ -734,7 +754,6 @@ async function setAgendaMemberPayments(id, payments) {
   }
 }
 
-export default {};
 
 export {
   deleteAgendaPayment,

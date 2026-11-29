@@ -5,24 +5,28 @@ import { registerHooks } from "node:module";
 const hooks=registerHooks({resolve(specifier,context,next) {
   let source;
   if (specifier==="node-cron") source="export default { schedule() {} };";
-  if (specifier.endsWith("/api/backendClient.js")) source="export const getAllAgendaPayment = next => next([]); export const getAllAgendaPayments = async () => [];";
+  if (specifier.endsWith("/api/backendClient.js")) source="export const getAllAgendaPayment = next => next([]); export const getAllAgendaPayments = async () => []; export const claimReminder = async () => { throw new Error(\"inject claim\"); }; export const releaseReminder = async () => {};";
   if (source) return {url:`data:text/javascript,${encodeURIComponent(source)}`,shortCircuit:true};
   return next(specifier,context);
 }});
 const {default:SchedulesEveryday}=await import("../src/schedules/schedules_everyday.js");
 hooks.deregister();
+const { memoryReminderHistory } = await import("../test-support/reminderHistory.js");
 
-function fixture(date, agendas, { failChat } = {}) {
+function fixture(date, agendas, { failChat, history = memoryReminderHistory() } = {}) {
   const messages=[];
   let scheduled;
+  let clock = new Date(date);
   const scheduler=new SchedulesEveryday({async sendMessage(chat,text,options) {
     if (chat===failChat) throw new Error("Disposable Telegram failure");
     messages.push({chat,text,options});
-  }},{now:()=>new Date(date),loadAgendas:async()=>agendas,
-    schedule:(...args)=>{scheduled=args;}});
-  return {scheduler,messages,get scheduled(){return scheduled;}};
+  }},{now:()=>clock,loadAgendas:async()=>agendas,
+    schedule:(...args)=>{scheduled=args;},claim:history.claim,release:history.release});
+  return {scheduler,messages,history,setNow:(iso)=>{clock=new Date(iso);},get scheduled(){return scheduled;}};
 }
-const agenda=(date,extra={})=>({date,chatId:-10,title:"Test",amount:"10.00",description:"Test",bank:"Test",pix:"fake-key",...extra});
+// Each sample bill gets its own id: the reminder history is keyed by bill and day.
+let nextBillId = 0;
+const agenda=(date,extra={})=>({id:`bill-${++nextBillId}`,date,chatId:-10,title:"Test",amount:"10.00",description:"Test",bank:"Test",pix:"fake-key",...extra});
 
 test("cron schedules at 09:00 in America/Belem",()=>{
   const f=fixture("2026-11-04T12:00:00Z",[]);
@@ -56,13 +60,71 @@ test("paid and invalid bills are skipped; one failed chat does not stop others",
   assert.equal(f.messages[0].options.message_thread_id,77);
 });
 
-test("repeated runs/restarts retain the existing no-durable-history behavior",async()=>{
-  const records=[agenda("04/11/2026")];
-  const first=fixture("2026-11-04T12:00:00Z",records);
+// Task 14: reminder history (agreed policy: never duplicate).
+test("reruns and restarts on the same day send nothing twice; the next day sends again",async()=>{
+  const records=[agenda("05/11/2026")];
+  const history=memoryReminderHistory();
+  const first=fixture("2026-11-04T12:00:00Z",records,{history});
   await first.scheduler._checkIfNeedToNotify(); await first.scheduler._checkIfNeedToNotify();
-  assert.equal(first.messages.length,2);
-  const restarted=fixture("2026-11-04T12:00:00Z",records);
-  await restarted.scheduler._checkIfNeedToNotify(); assert.equal(restarted.messages.length,1);
+  assert.equal(first.messages.length,1, "a rerun on the same day is skipped");
+  const restarted=fixture("2026-11-04T18:00:00Z",records,{history}); // same backend history
+  await restarted.scheduler._checkIfNeedToNotify();
+  assert.equal(restarted.messages.length,0, "a restart on the same day is skipped");
+  restarted.setNow("2026-11-05T12:00:00Z");
+  await restarted.scheduler._checkIfNeedToNotify();
+  assert.equal(restarted.messages.length,1, "the due-day reminder the next day is new");
+  assert.match(restarted.messages[0].text,/Hoje/);
+  assert.deepEqual(history.calls.filter(([op])=>op==="claim").map(([,id,day,left])=>[id,day,left]),
+    [[records[0].id,"2026-11-04",1],[records[0].id,"2026-11-04",1],[records[0].id,"2026-11-04",1],[records[0].id,"2026-11-05",0]]);
+});
+
+test("a failed send releases its claim so a later run retries and delivers once",async()=>{
+  const bill=agenda("04/11/2026",{chatId:-30});
+  const history=memoryReminderHistory();
+  const failing=fixture("2026-11-04T12:00:00Z",[bill],{failChat:-30,history});
+  await failing.scheduler._checkIfNeedToNotify();
+  assert.equal(history.claimed.size,0,"the claim was released");
+  const retry=fixture("2026-11-04T12:30:00Z",[bill],{history});
+  await retry.scheduler._checkIfNeedToNotify(); await retry.scheduler._checkIfNeedToNotify();
+  assert.equal(retry.messages.length,1);
+});
+
+test("if the backend cannot record a claim, the reminder is not sent",async()=>{
+  const f=fixture("2026-11-04T12:00:00Z",[agenda("04/11/2026")],{history:memoryReminderHistory({failClaims:true})});
+  await f.scheduler._checkIfNeedToNotify();
+  assert.equal(f.messages.length,0);
+  assert.equal(f.history.calls.some(([op])=>op==="release"),false);
+});
+
+test("if releasing after a failed send fails, the reminder is not retried that day",async()=>{
+  const bill=agenda("04/11/2026",{chatId:-30});
+  const history=memoryReminderHistory({failReleases:true});
+  const failing=fixture("2026-11-04T12:00:00Z",[bill],{failChat:-30,history});
+  await failing.scheduler._checkIfNeedToNotify();
+  const later=fixture("2026-11-04T13:00:00Z",[bill],{history});
+  await later.scheduler._checkIfNeedToNotify();
+  assert.equal(later.messages.length,0,"the claim stayed, so nothing is resent");
+});
+
+test("startup catch-up runs only from 09:00 Belem and never duplicates the 09:00 job",async()=>{
+  const records=[agenda("05/11/2026")];
+  const early=fixture("2026-11-04T11:59:00Z",records); // 08:59 in Belem
+  assert.equal(early.scheduler.startCatchUp(),null);
+  assert.equal(early.messages.length,0);
+  const late=fixture("2026-11-04T12:30:00Z",records); // 09:30 in Belem
+  await late.scheduler.startCatchUp();
+  assert.equal(late.messages.length,1,"today's missed reminder is sent");
+  await late.scheduler._run(); // the regular job later the same day
+  assert.equal(late.messages.length,1);
+});
+
+test("overlapping runs share one run instead of sending in parallel",async()=>{
+  const f=fixture("2026-11-04T12:30:00Z",[agenda("05/11/2026")]);
+  const [a,b]=[f.scheduler._run(),f.scheduler._run()];
+  assert.equal(a,b);
+  await a;
+  assert.equal(f.messages.length,1);
+  assert.equal(f.history.calls.filter(([op])=>op==="claim").length,1);
 });
 
 // Shutdown must not cut a reminder run short (see SchedulesEveryday.close).
@@ -77,6 +139,7 @@ function gatedScheduler() {
     // The run stays "in progress" until the test releases the gate.
     loadAgendas:async()=>{await gate;return [agenda("04/11/2026")];},
     schedule:(_expr,fn)=>{fire=fn;return {destroy(){destroyed++;}};},
+    ...memoryReminderHistory(),
   });
   return {scheduler,sent,release,fire:()=>fire(),get destroyed(){return destroyed;}};
 }

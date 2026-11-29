@@ -17,6 +17,8 @@ async function create(req, res, next) {
 
     return res.status(201).json(agenda);
   } catch (error) {
+    // Task 11: say which field is invalid.
+    if (error.code === "INVALID_INPUT") return res.status(400).json({ error: error.message });
     return next(error);
   }
 }
@@ -66,7 +68,7 @@ async function patch(req, res, next) {
 
     return res.json(agenda);
   } catch (error) {
-    if (["INVALID_AMOUNT", "PAID_SHARE_EDIT"].includes(error.code)) {
+    if (["INVALID_AMOUNT", "PAID_SHARE_EDIT", "INVALID_INPUT"].includes(error.code)) {
       return res.status(error.status).json({ error: error.message });
     }
     return next(error);

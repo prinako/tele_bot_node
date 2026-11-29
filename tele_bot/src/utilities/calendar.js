@@ -1,7 +1,22 @@
 export const REMINDER_TIMEZONE = "America/Belem";
+// Daily reminders run at this hour (Belem), via cron and startup catch-up.
+export const REMINDER_HOUR = 9;
 const belemDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: REMINDER_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit",
 });
+const belemHourFormat = new Intl.DateTimeFormat("en-GB", {
+  timeZone: REMINDER_TIMEZONE, hour: "2-digit", hourCycle: "h23",
+});
+
+/** Today's calendar date in Belem as "YYYY-MM-DD" (the reminder history key). */
+export function belemTodayIso(now) {
+  return belemDate.format(now); // en-CA formats as YYYY-MM-DD
+}
+
+/** The current hour (0-23) in Belem. */
+export function belemHour(now) {
+  return Number(belemHourFormat.formatToParts(now).find((part) => part.type === "hour").value);
+}
 
 function ordinal(year, month, day) {
   const date = new Date(Date.UTC(year, month - 1, day));

@@ -13,6 +13,7 @@ services:
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
       CORS_ORIGINS: ${CORS_ORIGINS}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-}
       DATABASE_URL: postgres://telebot:${POSTGRES_PASSWORD:-telebot}@postgres:5432/telebot
       ALLOWED_USERS: ${ALLOWED_USERS}
       ADMIN_USERS: ${ADMIN_USERS}

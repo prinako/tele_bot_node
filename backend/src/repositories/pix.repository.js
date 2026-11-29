@@ -1,5 +1,6 @@
 import { getClient, query } from "../db/postgres.js";
 import { upsertUser } from "./users.repository.js";
+import { rethrowDatabaseError, toClientError } from "../db/errors.js";
 
 const pixColumnMap = {
   pix: "pix",
@@ -117,9 +118,13 @@ async function insetPix(data, next) {
       }),
     });
   } catch (error) {
-    await db.query("ROLLBACK");
+    await db.query("ROLLBACK").catch(() => {});
     console.error("Database operation failed", { code: error.code });
-    return next({ error: true, returnData: error });
+    // Bad data (e.g. duplicate key 23505 -> 409) keeps the existing response,
+    // whose code the bot uses to recognize duplicates. Anything else is a 500;
+    // previously an outage was answered 400 with the raw database error code.
+    if (toClientError(error)) return next({ error: true, returnData: error });
+    throw error;
   } finally {
     db.release();
   }
@@ -143,8 +148,8 @@ async function getUserPixBySenderBank(senderId, bank) {
 
     return result.rows.map(mapPix);
   } catch (error) {
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    // Previously false (200): the bot then asked for a new key as if none existed.
+    return rethrowDatabaseError(error);
   }
 }
 
@@ -242,9 +247,12 @@ async function updatePix(id, data, next) {
 
     return next(mapPix(result.rows[0]) || false);
   } catch (err) {
-    await db.query("ROLLBACK");
+    await db.query("ROLLBACK").catch(() => {});
     console.error("Database operation failed", { code: err.code });
-    return next(false);
+    // Bad data (e.g. a key already registered) -> the controller's 4xx;
+    // previously every error, outages included, became 404 "PIX key not found".
+    if (toClientError(err)) return next({ error: true, returnData: { code: err.code } });
+    throw err;
   } finally {
     db.release();
   }

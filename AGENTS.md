@@ -90,8 +90,10 @@ git diff --check
 ```
 
 Manifests provide `start`/`dev`/`test` for backend and bot, and `dev`/`build`/
-`preview` for the admin panel. Run `npm test --prefix backend` and
-`npm test --prefix tele_bot`. No package defines `lint` or `typecheck`.
+`preview`/`test` for the admin panel. Run `npm test --prefix backend`,
+`npm test --prefix tele_bot` and `npm test --prefix admin_panel` (Vitest with
+jsdom and Testing Library; tests in `admin_panel/test/`, `fetch` mocked).
+No package defines `lint` or `typecheck`.
 The checks workflow runs tests/frontend build; Docker CI builds service images
 and publishes/signs them on eligible non-PR events.
 Report build, unit and integration results separately. Do not invent commands. When extending tests,
@@ -156,8 +158,12 @@ new business-policy questions before extending permissions.
 
 The reminder scheduler uses `0 9 * * *` in `America/Belem` and compares full
 calendar dates. Interaction state is process-local, keyed by actor/chat/topic,
-with per-keyboard tokens and a 15-minute lifecycle. Preserve these guarantees;
-reminder delivery history is still non-durable.
+with per-keyboard tokens and a 15-minute lifecycle. Preserve these guarantees.
+Reminder delivery history is durable (`agenda_reminder_deliveries`, one row per
+bill per Belem day): the agreed policy is never to send a reminder twice. The
+scheduler claims before sending, releases the claim if the send fails, skips the
+send if no claim can be recorded, and catches up today's reminders on startup
+after 09:00 Belem. See docs/codebase-analysis-tasks.md (task 14).
 
 Future reminder work must use the explicit IANA timezone `America/Belem` for both
 scheduling and calendar-date calculations. Compare full dates across month/year

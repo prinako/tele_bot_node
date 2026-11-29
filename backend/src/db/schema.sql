@@ -98,6 +98,22 @@ CREATE TABLE IF NOT EXISTS agenda_payment_members (
   CONSTRAINT unique_payment_user UNIQUE (agenda_payment_id, user_id)
 );
 
+-- Reminder delivery history (task 14, docs/codebase-analysis-tasks.md).
+-- One row per bill per America/Belem calendar day. The bot claims the row
+-- (INSERT ... ON CONFLICT DO NOTHING) before sending and deletes it again if
+-- Telegram rejects the send, so reruns, restarts and startup catch-up never
+-- send the same reminder twice. Rows go away with their bill (ON DELETE
+-- CASCADE); the primary key's leading column indexes the foreign key.
+CREATE TABLE IF NOT EXISTS agenda_reminder_deliveries (
+  agenda_payment_id UUID NOT NULL REFERENCES agenda_payments(id)
+    ON DELETE CASCADE,
+  reminder_date DATE NOT NULL,
+  days_left SMALLINT NOT NULL CHECK (days_left BETWEEN 0 AND 3),
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+  PRIMARY KEY (agenda_payment_id, reminder_date)
+);
+
 CREATE TABLE IF NOT EXISTS bot_installations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 

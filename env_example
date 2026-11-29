@@ -23,3 +23,7 @@ ADMIN_PASSWORD_HASH=
 CORS_ORIGINS=http://localhost:3001,http://localhost:5173
 # Local HTTP development only. Set true with HTTPS in production.
 COOKIE_SECURE=false
+# Optional: proxies whose X-Forwarded-For gives the real client IP for login
+# rate limiting: the telebot Docker network subnet plus your reverse proxy IP,
+# comma-separated. Empty trusts no proxy. See docs/configuration.md.
+TRUST_PROXY=

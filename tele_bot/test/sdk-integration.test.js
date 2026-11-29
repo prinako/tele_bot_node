@@ -38,6 +38,7 @@ test("real command routing is terminal, exact, addressed to this bot, and author
     assert.ok(f.backendCalls.every(c=>c.options.headers.Authorization===`Bearer ${process.env.BOT_API_TOKEN}`));
     assert.equal(f.telegramCalls.at(-1).params.chat_id,"-10");
     assert.equal(f.telegramCalls.at(-1).params.message_thread_id,"7");
+    assert.equal(f.telegramCalls.at(-1).params.text,"Por favor, use /agenda para começar."); // task 13
     await f.bot.handleUpdate(f.message("/start@another_bot"));
     await f.bot.handleUpdate(f.message("/start-extra"));
     assert.equal(f.telegramCalls.filter(c=>c.method==="sendMessage").length,1);
@@ -138,9 +139,11 @@ test("scheduled reminders use real v2 parameter encoding without an acting user"
   const f=sdkFixture(createTelegramIntegration);
   const {default:Scheduler}=await import("../src/schedules/schedules_everyday.js");
   let scheduled;
+  const {memoryReminderHistory}=await import("../test-support/reminderHistory.js");
   const scheduler=new Scheduler(f.client, {now:()=>new Date("2026-11-30T12:00:00Z"),
+    ...memoryReminderHistory(),
     schedule:(...args)=>{scheduled=args;},loadAgendas:async()=>[{
-      date:"01/12/2026",chatId:-10,topicId:73,title:"Fixture bill",amount:"10.00",allocatedAmount:"10.02",surplusAmount:"0.02",members:[],
+      id:"bill-1",date:"01/12/2026",chatId:-10,topicId:73,title:"Fixture bill",amount:"10.00",allocatedAmount:"10.02",surplusAmount:"0.02",members:[],
     }]});
   await scheduler._checkIfNeedToNotify();
   const call=f.telegramCalls.find(c=>c.method==="sendMessage");
