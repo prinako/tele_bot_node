@@ -13,6 +13,8 @@ async function create(req, res, next) {
 
     return res.status(201).json(result.returnData);
   } catch (error) {
+    // Task 11: say which field is invalid.
+    if (error.code === "INVALID_INPUT") return res.status(400).json({ error: error.message });
     return next(error);
   }
 }
@@ -48,6 +50,8 @@ async function patch(req, res, next) {
 
     return res.json(result);
   } catch (error) {
+    // Task 11: say which field is invalid.
+    if (error.code === "INVALID_INPUT") return res.status(400).json({ error: error.message });
     return next(error);
   }
 }

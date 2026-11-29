@@ -308,11 +308,15 @@ async function resolveBank(db, data) {
 }
 
 /**
- * @param {Object} db - The database client.
- * @param {number} id - The id of the agenda.
- * @return {Promise<Object|null>} The agenda row or null.
+ * Loads full bill rows (with members) for several ids in ONE query.
+ * Why (task 9, docs/codebase-analysis-tasks.md): list endpoints used to run this
+ * query once per bill (1 + N round trips). ANY($1::uuid[]) batches them.
+ * Rows come back in no particular order; callers that need one reorder.
+ * @param {Object} db - The database client (or { query } for the pool).
+ * @param {string[]} ids - Agenda payment ids.
+ * @return {Promise<Object[]>} The rows that exist.
  */
-async function getAgendaRow(db, id) {
+async function getAgendaRows(db, ids) {
   const result = await db.query(
     `SELECT
             ap.*,
@@ -343,12 +347,31 @@ async function getAgendaRow(db, id) {
          JOIN users creator ON creator.id = ap.created_by_user_id
          LEFT JOIN agenda_payment_members apm ON apm.agenda_payment_id = ap.id
          LEFT JOIN users u ON u.id = apm.user_id
-         WHERE ap.id = $1
+         WHERE ap.id = ANY($1::uuid[])
          GROUP BY ap.id, creator.telegram_id`,
-    [id],
+    [ids],
   );
 
-  return result.rows[0] || null;
+  return result.rows;
+}
+
+/**
+ * @param {Object} db - The database client.
+ * @param {number} id - The id of the agenda.
+ * @return {Promise<Object|null>} The agenda row or null.
+ */
+async function getAgendaRow(db, id) {
+  return (await getAgendaRows(db, [id]))[0] || null;
+}
+
+/**
+ * Mapped bills for the given ids, in the given order, with one detail query.
+ * A bill deleted between the id query and this one is skipped, as before.
+ */
+async function getAgendasInOrder(ids) {
+  if (ids.length === 0) return [];
+  const byId = new Map((await getAgendaRows({ query }, ids)).map((row) => [row.id, row]));
+  return ids.map((id) => byId.get(id)).filter(Boolean).map(mapAgenda);
 }
 
 /**
@@ -468,6 +491,7 @@ async function insetAgendaPayment(data, next) {
     // A lost connection can make ROLLBACK fail too; keep the original error.
     await db.query("ROLLBACK").catch(() => {});
     console.error("Database operation failed", { code: err.code });
+    // Our own validation (403 group membership, 400 amount) keeps its reason.
     if (err.status) {
       return next({ error: err.message, status: err.status });
     }
@@ -494,16 +518,12 @@ async function getAllAgendaPaymentBySender(senderId) {
              LEFT JOIN agenda_payment_members apm ON apm.agenda_payment_id = ap.id
              LEFT JOIN users member_user ON member_user.id = apm.user_id
              WHERE (creator.telegram_id = $1 OR (member_user.telegram_id = $1 AND apm.is_responsible = TRUE))
-    // Our own validation (403 group membership, 400 amount) keeps its reason.
               AND ap.is_fully_paid = FALSE
              ORDER BY ap.created_at ASC`,
       [senderId],
     );
 
-    const rows = await Promise.all(
-      result.rows.map((row) => getAgendaPaymentById(row.id)),
-    );
-    return rows.filter(Boolean);
+    return await getAgendasInOrder(result.rows.map((row) => row.id));
   } catch (error) {
     // Previously false, which the bot showed as "you have no bills".
     return rethrowDatabaseError(error);
@@ -524,10 +544,7 @@ async function getAllAgendaPayment(next) {
              ORDER BY created_at ASC`,
     );
 
-    const rows = await Promise.all(
-      result.rows.map((row) => getAgendaPaymentById(row.id)),
-    );
-    return next(rows.filter(Boolean));
+    return next(await getAgendasInOrder(result.rows.map((row) => row.id)));
   } catch (err) {
     // Previously next(false): the API answered 200 false and the reminder
     // scheduler silently sent nothing.
@@ -542,14 +559,12 @@ async function getAllAgendaPaymentsForAdmin() {
       ORDER BY created_at DESC`,
   );
 
-  const rows = await Promise.all(
-    result.rows.map((row) => getAgendaPaymentById(row.id)),
-  );
-  return rows.filter(Boolean);
+  return getAgendasInOrder(result.rows.map((row) => row.id));
 }
 
 async function getAgendaPaymentById(id) {
   try {
+    // false still means "no such bill" (404); errors are no longer folded into it.
     return mapAgenda(await getAgendaRow({ query }, id)) || false;
   } catch (error) {
     return rethrowDatabaseError(error);
@@ -563,7 +578,6 @@ async function getAgendaPaymentById(id) {
  */
 async function deleteAgendaPayment(id) {
   if (!id) {
-    // false still means "no such bill" (404); errors are no longer folded into it.
     return false;
   }
 

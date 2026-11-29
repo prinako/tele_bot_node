@@ -39,10 +39,29 @@ Browser code uses `credentials: "include"`. Do not expose the bot credential in 
 | `PATCH /api/agenda/:id/members/:telegramId/paid` | Creator, target responsible member, or admin |
 | `PATCH /api/agenda/:id/members/:telegramId/unpaid` | Same policy as paid |
 | `PATCH /api/agenda/:id/members` | Creator or admin for any responsible member; others only their own responsible share |
+| `POST /api/agenda/:id/reminders` | Scheduler (service credential, no actor) or admin |
+| `DELETE /api/agenda/:id/reminders/:reminderDate` | Scheduler or admin |
 
 `PATCH /api/agenda/:id/members` takes `{"payments": [{"telegramId": 123, "isPaid": true}, …]}` (1–100 entries, each member once, `isPaid` a boolean) and applies every entry in one transaction: if any entry targets someone who is not a responsible member, nothing is saved and the response is 400 with the reason. A missing bill returns 404. Members other than the creator may list only themselves and send no other fields. An already-paid member keeps their original `paid_at`. The response is the complete updated bill.
 
 Ordinary members using bill PATCH must specify their own target Telegram ID, provide `isPaid`, and supply no bill-edit fields. Creator/admin PATCH without a target can update all responsible members' payment flags. Amounts accept at most two decimal places. Each equal share rounds upward to a cent; the bill keeps its original amount. Bill responses add `allocatedAmount` and `surplusAmount` as decimal strings. Amount/member edits recalculate shares atomically and return 409 if any current responsible member is paid; explicitly mark those payments unpaid first. See the [implementation policy](project-review-implementation.md).
+
+### Reminder history
+
+`POST /api/agenda/:id/reminders` with `{"reminderDate": "YYYY-MM-DD", "daysLeft": 0}` claims that day's reminder for the bill: `201 {"claimed": true}` means send it, `200 {"claimed": false}` means it was already claimed that day. One claim per bill per day, atomic under concurrency. `daysLeft` is 0–3; an unknown bill gives 404, bad input 400. `DELETE /api/agenda/:id/reminders/:reminderDate` releases a claim after a failed send (204, also when nothing was claimed). History rows are deleted with their bill.
+
+### Input rules
+
+Bill and PIX input is validated before any database work; a violation returns `400` with the reason, for example `{"error": "title must be at most 100 characters"}`.
+
+| Field | Rule |
+| --- | --- |
+| `title` | Text, not blank, at most 100 characters. Required on create. |
+| `description` | Text (may be empty), at most 500 characters. |
+| `pix` | Text, not blank, at most 140 characters. Required on bill create and `POST /api/pix`; also checked on `PATCH /api/pix/:id`. |
+| `date` | `DD/MM/YYYY`, `D/M/YYYY` or `YYYY-MM-DD`; a real calendar day, not before today in America/Belem (today is allowed). Required on create. |
+
+Characters are counted as people see them (an emoji counts once). On edits only the fields sent are checked, so an existing overdue bill can still be edited as long as its date is not changed to another past day.
 
 ## Status codes
 

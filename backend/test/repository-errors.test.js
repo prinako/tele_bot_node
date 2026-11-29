@@ -57,7 +57,7 @@ const endpoints = [
   ["GET /api/agenda/:id", agenda.getById, { params: { id } }],
   ["PATCH /api/agenda/:id", agenda.patch, { params: { id }, body: { title: "x" } }],
   ["DELETE /api/agenda/:id", agenda.remove, { params: { id } }],
-  ["POST /api/agenda", agenda.create, { body: { senderId: 123, amount: "10.00", title: "x" } }],
+  ["POST /api/agenda", agenda.create, { body: { senderId: 123, amount: "10.00", title: "x", pix: "k", date: "01/12/2099" } }],
   ["GET /api/agenda/:id/members", members.list, { params: { id } }],
   ["POST /api/pix", pix.create, { body: { pix: "k", bank: "Inter", telegramId: 123 } }],
   ["GET /api/pix", pix.list, { query: { senderId: "123", bank: "Inter" } }],
@@ -91,7 +91,8 @@ test("real app: the scheduler's pending-bill read returns 500, not 200 false, du
 test("bad request data: not-null, invalid id and invalid value map to 400", async () => {
   for (const code of ["23502", "22P02", "22007"]) {
     db.failure = pgError(code);
-    const result = await invoke(agenda.patch, { params: { id }, body: { title: null } });
+    // Input passes task 11 validation; the (fake) database raises the error.
+    const result = await invoke(agenda.patch, { params: { id }, body: { title: "x" } });
     assert.equal(result.next?.status, 400, `SQLSTATE ${code}`);
   }
 });

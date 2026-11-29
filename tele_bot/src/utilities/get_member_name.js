@@ -62,6 +62,6 @@ export default function getMemberName(member = {}) {
         member.user?.telegram_id ||
         member.user_id ||
         member.id ||
-        "Unknown",
+        "Desconhecido",
     );
 }

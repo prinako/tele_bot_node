@@ -2,6 +2,7 @@
 
 import { insetPix } from "../api/backendClient.js";
 import generateBankKeyboard from "../utilities/generate_banks_keyboard.js";
+import { characters, LIMITS } from "../utilities/limits.js";
 
 class AddPixToDB {
   /**
@@ -157,6 +158,13 @@ class AddPixToDB {
     }
 
     if (this.isStagePixChave) {
+      // Task 11: stay in this step and ask again; the backend would reject it.
+      if (characters(userText) > LIMITS.pix) {
+        await this.bot.sendMessage(msg.chat.id, `A chave PIX pode ter no máximo ${LIMITS.pix} caracteres. Por favor, digite a chave PIX novamente:`, {
+          message_thread_id: messageThreadId,
+        });
+        return false;
+      }
       this.isStagePixChave = false;
       this.pix = userText;
       this.senderId = userId;

@@ -148,6 +148,23 @@ async function markAgendaPaymentMemberPaid(id, telegramId) {
   });
 }
 
+// Reminder history (task 14): claim today's reminder before sending it.
+// true = send it; false = already claimed (sent or being sent) today.
+async function claimReminder(id, reminderDate, daysLeft) {
+  const result = await request(`/api/agenda/${id}/reminders`, {
+    method: "POST",
+    body: JSON.stringify({ reminderDate, daysLeft }),
+  });
+  return result?.claimed === true;
+}
+
+// Undo a claim after a failed send so a later run can retry.
+async function releaseReminder(id, reminderDate) {
+  return request(`/api/agenda/${id}/reminders/${encodeURIComponent(reminderDate)}`, {
+    method: "DELETE",
+  });
+}
+
 // Sets several members' payment states atomically: all are saved or none are.
 async function setAgendaPaymentMembers(id, payments) {
   return request(`/api/agenda/${id}/members`, {
@@ -205,6 +222,8 @@ export {
   getUserBotInstallations,
   insetAgendaPayment,
   insetPix,
+  claimReminder,
+  releaseReminder,
   markAgendaPaymentMemberPaid,
   markAgendaPaymentMemberUnpaid,
   registerPix,
