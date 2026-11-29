@@ -33,7 +33,7 @@ for (const signal of ["SIGINT","SIGTERM"]) {
     let destroyed=0;
     const running=runBot(f,{signals,createSchedule:client=>{
       assert.equal(client,f.client);schedules++;
-      return {task:{async destroy(){destroyed++;}}};
+      return {async close(){destroyed++;}};
     }});
     await started;
     assert.equal(f.bot.isRunning(),true);
@@ -54,7 +54,7 @@ test("fatal real SDK polling rejection tears down resources and propagates",asyn
     if (method==="getUpdates") return Response.json({ok:false,error_code:401,description:"Fixture unauthorized"},{status:401});
   }});
   const signals=new EventEmitter();let destroyed=0;
-  await assert.rejects(runBot(f,{signals,createSchedule:()=>({task:{async destroy(){destroyed++;}}})}),{errorCode:401});
+  await assert.rejects(runBot(f,{signals,createSchedule:()=>({async close(){destroyed++;}})}),{errorCode:401});
   assert.equal(destroyed,1);
   assert.equal(f.bot.isRunning(),false);
   assert.equal(signals.listenerCount("SIGTERM"),0);
@@ -84,4 +84,42 @@ test("real CLI entrypoint exits nonzero on fatal polling and redacts SDK error t
     assert.doesNotMatch(error.stderr,/fixture-never-log-token|https:\/\/api.telegram.org/);
     return true;
   });
+});
+
+test("SIGTERM during a reminder run waits for its sends before closing the bot",async()=>{
+  const {default:SchedulesEveryday}=await import("../src/schedules/schedules_everyday.js");
+  let pollStarted;
+  const started=new Promise(resolve=>{pollStarted=resolve;});
+  const f=sdkFixture(createTelegramIntegration,{telegramOverride:async(method,_params,init)=>{
+    if (method!=="getUpdates") return;
+    pollStarted();
+    return new Promise((_resolve,reject)=>{
+      const abort=()=>reject(new DOMException("Fixture shutdown","AbortError"));
+      if (init.signal.aborted) abort();
+      else init.signal.addEventListener("abort",abort,{once:true});
+    });
+  }});
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  let fire;
+  const reminderSends=[];
+  const signals=new EventEmitter();
+  let settled=false;
+  const running=runBot(f,{signals,createSchedule:client=>new SchedulesEveryday({
+    // Record sends that go through the real client facade.
+    sendMessage:(...args)=>{reminderSends.push(args[0]);return client.sendMessage(...args);},
+  },{
+    now:()=>new Date("2026-11-04T12:00:00Z"),
+    loadAgendas:async()=>{await gate;return [{date:"04/11/2026",chatId:-10,title:"Test",amount:"10.00",description:"Test",bank:"Test",pix:"fake-key"}];},
+    schedule:(_expr,fn)=>{fire=fn;return {destroy(){}};},
+  })}).finally(()=>{settled=true;});
+  await started;
+  fire();
+  signals.emit("SIGTERM");
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(settled,false,"shutdown waits for the reminder run");
+  release();
+  await running;
+  assert.equal(reminderSends.length,1,"the reminder was sent before teardown completed");
+  assert.equal(f.telegramCalls.filter(c=>c.method==="sendMessage").length,1);
 });
