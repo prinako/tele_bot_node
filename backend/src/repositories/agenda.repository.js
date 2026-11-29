@@ -672,6 +672,68 @@ async function updateAgendaPayment(id, data, senderId = null) {
   }
 }
 
+/**
+ * Sets several responsible members' payment states in one transaction.
+ * Why (task 4, docs/codebase-analysis-tasks.md): /whopaid used to send one
+ * request per member, so a failure part-way left some members saved and others
+ * not. Here either every listed member is updated or none is.
+ * @param {string} id - The agenda payment id.
+ * @param {{telegramId: number, isPaid: boolean}[]} payments - Validated, unique per telegramId.
+ * @return {Promise<Object|boolean>} The updated agenda payment, or false if the bill does not exist.
+ */
+async function setAgendaMemberPayments(id, payments) {
+  const db = await getClient();
+  try {
+    await db.query("BEGIN");
+    // Same lock order as every other payment/allocation writer: the bill row
+    // first. This serializes with edits and single confirmations, and the
+    // consistent order avoids deadlocks between them.
+    const locked = await db.query("SELECT id FROM agenda_payments WHERE id = $1 FOR UPDATE", [id]);
+    if (!locked.rowCount) {
+      await db.query("ROLLBACK");
+      return false;
+    }
+
+    // Update member rows in a fixed (telegramId) order for the same reason.
+    const ordered = [...payments].sort((a, b) => a.telegramId - b.telegramId);
+    for (const { telegramId, isPaid } of ordered) {
+      // COALESCE keeps the original paid_at for members who were already paid:
+      // the bot sends every listed member on "Confirmar", including unchanged ones.
+      const result = await db.query(
+        `UPDATE agenda_payment_members apm
+            SET is_paid = $3,
+                paid_at = CASE WHEN $3 THEN COALESCE(apm.paid_at, NOW()) ELSE NULL END,
+                updated_at = NOW()
+           FROM users u
+          WHERE apm.user_id = u.id
+            AND apm.agenda_payment_id = $1
+            AND u.telegram_id = $2
+            AND apm.is_responsible = TRUE`,
+        [id, telegramId, isPaid],
+      );
+      if (result.rowCount === 0) {
+        // Abort the whole batch: a partial update is exactly what this prevents.
+        throw Object.assign(
+          new Error("Every payment must target a responsible member of this bill"),
+          { status: 400, code: "NOT_RESPONSIBLE" },
+        );
+      }
+    }
+
+    await updateFullPaymentState(db, id);
+    const updated = await getAgendaRow(db, id);
+    await db.query("COMMIT");
+    return mapAgenda(updated) || false;
+  } catch (error) {
+    await db.query("ROLLBACK").catch(() => {});
+    // Unlike older functions here, unexpected errors are not turned into false:
+    // they reach the Express error handler as a sanitized 500 (see task 6).
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
 export default {};
 
 export {
@@ -681,5 +743,6 @@ export {
   getAllAgendaPaymentBySender,
   getAllAgendaPaymentsForAdmin,
   insetAgendaPayment,
+  setAgendaMemberPayments,
   updateAgendaPayment,
 };

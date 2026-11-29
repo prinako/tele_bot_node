@@ -435,15 +435,29 @@ class AgendaPayment {
     return true;
   }
 
-  async insetPixToDB(data) {
-    // Insert the document into the collection
-    await insetPix(data, (result) => {
-      // if (result.error) {
-      //     console.log('Error inserting document:', result.returnData);
-      //     return false;
-      // }
-      // console.log('Document inserted successfully:', result.returnData);
-      return true;
+  /**
+   * Saves a PIX key typed during /agenda and reports whether the flow may continue.
+   * Previously the result was ignored, so a failed save still created the bill
+   * with a key that was never registered (or that belongs to someone else).
+   * @return {Promise<{ok: true} | {ok: false, message: string}>}
+   */
+  async savePix(data) {
+    return insetPix(data, (result) => {
+      if (!result.error) return { ok: true };
+      // 23505 = PIX keys are unique across all users. The user reaches this
+      // stage only when they have no saved key for the chosen bank, so the key
+      // is registered elsewhere: by someone else, or by them under another
+      // bank. The backend does not reveal the owner, and neither do we.
+      if (result.returnData?.code === "23505") {
+        return {
+          ok: false,
+          message: "Essa chave PIX já está cadastrada. Se ela é sua, está registrada em outro banco: use /cancel e escolha esse banco em /agenda. Ou digite outra chave PIX:",
+        };
+      }
+      return {
+        ok: false,
+        message: "Não consegui salvar a chave PIX agora. Por favor, digite a chave PIX novamente:",
+      };
     });
   }
 
@@ -459,20 +473,28 @@ class AgendaPayment {
     const messageThreadId = msg.message_thread_id;
 
     switch (this.stage) {
-      case "newPix":
-        this.selectedPix = userText;
-        this.stage = "title";
-        this.bot.sendMessage(chatId, "Por favor, digite o título da fatura:", {
-          message_thread_id: messageThreadId,
-        });
-        const data = {
-          pix: this.selectedPix,
+      case "newPix": {
+        // Save first; only a successfully registered key may be used on the bill.
+        const saved = await this.savePix({
+          pix: userText,
           senderId: userId,
           bank: this.selectedBank,
           user: msg.from,
-        };
-        await this.insetPixToDB(data);
+        });
+        if (!saved.ok) {
+          // Stay in "newPix" so the user's next message is treated as a new key.
+          await this.bot.sendMessage(chatId, saved.message, {
+            message_thread_id: messageThreadId,
+          });
+          return false;
+        }
+        this.selectedPix = userText;
+        this.stage = "title";
+        await this.bot.sendMessage(chatId, "Por favor, digite o título da fatura:", {
+          message_thread_id: messageThreadId,
+        });
         return false;
+      }
 
       case "title":
         this.selectedTitle = userText;
@@ -842,7 +864,10 @@ class AgendaPayment {
   }
 
   handlePixSelection(data) {
-    const selectedPix = data.split("_")[1];
+    // Strip only the "pix_" prefix: PIX keys (e.g. e-mail keys such as
+    // joao_silva@x.com) may themselves contain "_", and split("_")[1] kept only
+    // the part before the key's first underscore.
+    const selectedPix = data.replace(/^pix_/, "");
     this.selectedPix = selectedPix;
     this.stage = "title";
     this.bot.editMessageText("Por favor, digite o título da fatura:", {

@@ -160,6 +160,26 @@ test("member may update only their own responsible share, not another identity o
   const notResponsible = await harness(t, { responsible: false });
   assert.equal((await notResponsible.bot("/api/agenda/bill/members/123/paid", { method: "PATCH" })).status, 403);
 });
+test("bulk member payments: creator sets anyone, members only their own responsible share", async (t) => {
+  const payments = (...ids) => ({ payments: ids.map((telegramId) => ({ telegramId, isPaid: true })) });
+  const patch = (h, body) => h.bot("/api/agenda/bill/members", { method: "PATCH", body });
+
+  const creator = await harness(t, { creator: true });
+  const allowed = await patch(creator, { ...payments(123, 456), title: "smuggled" });
+  assert.equal(allowed.status, 200);
+  // Only the payments list reaches the handler; other fields are dropped.
+  assert.deepEqual((await allowed.json()).body, payments(123, 456));
+
+  const member = await harness(t);
+  assert.equal((await patch(member, payments(123))).status, 200);
+  for (const body of [payments(456), payments(123, 456), { ...payments(123), title: "forged" }, { payments: [] }, { payments: "123" }, {}]) {
+    assert.equal((await patch(member, body)).status, 403, JSON.stringify(body));
+  }
+  const notResponsible = await harness(t, { responsible: false });
+  assert.equal((await patch(notResponsible, payments(123))).status, 403);
+  const outsider = await harness(t, { membership: false });
+  assert.equal((await patch(outsider, payments(456))).status, 403);
+});
 test("outsider cannot read a group bill or its members", async (t) => {
   const h = await harness(t, { membership: false });
   assert.equal((await h.bot("/api/agenda/bill")).status, 403);

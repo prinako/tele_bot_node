@@ -45,4 +45,24 @@ async function unpaid(req, res, next) {
   }
 }
 
-export { list, paid, unpaid };
+// PATCH /api/agenda/:id/members  body: { payments: [{ telegramId, isPaid }] }
+// Applies all payment states atomically (task 4).
+async function updatePayments(req, res, next) {
+  try {
+    const agenda = await paymentMembersService.setPayments(req.params.id, req.body?.payments);
+    if (!agenda) {
+      return res.status(404).json({ error: "Agenda payment not found" });
+    }
+
+    return res.json(agenda);
+  } catch (error) {
+    // Expected client errors keep their reason (like the agenda PATCH does);
+    // anything else goes to the sanitized 500 handler.
+    if (["INVALID_PAYMENTS", "NOT_RESPONSIBLE"].includes(error.code)) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    return next(error);
+  }
+}
+
+export { list, paid, unpaid, updatePayments };

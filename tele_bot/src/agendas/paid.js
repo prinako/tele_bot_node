@@ -23,7 +23,9 @@ class paid {
   }
 
   async paid(msg) {
-    await this._getAllAgendas(msg);
+    // false (no bills) lets ConversationFlows end the flow right away instead of
+    // keeping an empty flow open until the 15-minute expiry.
+    return this._getAllAgendas(msg);
   }
 
   /**
@@ -40,10 +42,11 @@ class paid {
       : "Voce nao tem nenhuma fatura encontrada";
 
     // Send the message with the keyboard to the user
-    this.bot.sendMessage(msg.chat.id, responseMessage, {
+    await this.bot.sendMessage(msg.chat.id, responseMessage, {
       message_thread_id: msg.message_thread_id,
       reply_markup: buttons ? { inline_keyboard: buttons } : undefined,
     });
+    return Boolean(buttons);
   }
   async addToDatabase(callbackQuery, data) {
     const msg = callbackQuery.message;

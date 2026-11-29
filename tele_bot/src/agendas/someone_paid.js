@@ -5,7 +5,7 @@ import {
   getAgendaPaymentById,
   getCurrentUser,
   getBotInstallation,
-  updateAgendaPayment,
+  setAgendaPaymentMembers,
 } from "../api/backendClient.js";
 
 class SomeonePaid {
@@ -43,28 +43,38 @@ class SomeonePaid {
   async addWhoPaid(msg) {
     this.actorId = msg.from.id;
     this.isAdmin = (await getCurrentUser()).role === "admin";
-    await this.getAllAgendasKeyboard(msg);
+    // Returning false tells ConversationFlows there is nothing to continue, so
+    // the flow is removed immediately instead of lingering until expiry.
+    return this.getAllAgendasKeyboard(msg);
   }
 
   /**
    * Retrieves all agendas from the database and generates a keyboard for the user to select who paid.
    * @param {Message} msg - The Telegram message object.
-   * @return {Promise<void>}
+   * @return {Promise<boolean>} false when there are no bills to choose from.
    */
   async getAllAgendasKeyboard(msg) {
     const buttons = await allAgendaAsKeyboard(msg.from.id, "someonePaid");
-    if (buttons) {
-      this.bot.sendMessage(
-        msg.chat.id,
-        "Vamos adicionar quem pagou a parte ele\n\nPor favor, selecione o fatura:",
-        {
-          message_thread_id: msg.message_thread_id,
-          reply_markup: {
-            inline_keyboard: buttons,
-          },
-        },
-      );
+    if (!buttons) {
+      // Previously nothing was sent here, so the user got no reply at all.
+      // Same wording as /pagou for consistency.
+      await this.bot.sendMessage(msg.chat.id, "Voce nao tem nenhuma fatura encontrada", {
+        message_thread_id: msg.message_thread_id,
+      });
+      return false;
     }
+
+    await this.bot.sendMessage(
+      msg.chat.id,
+      "Vamos adicionar quem pagou a parte ele\n\nPor favor, selecione o fatura:",
+      {
+        message_thread_id: msg.message_thread_id,
+        reply_markup: {
+          inline_keyboard: buttons,
+        },
+      },
+    );
+    return true;
   }
 
   /**
@@ -103,20 +113,22 @@ class SomeonePaid {
     const msg = callbackQuery.message;
     let updateAgenda = false;
 
-    for (
-      const member of this.members.filter((item) =>
-        item.isResponsible !== false
-      )
-    ) {
-      updateAgenda = await updateAgendaPayment(this.selectedAgendaId, {
-        isPaid: member.isPaid,
-        telegramId: member.telegramId,
-      });
+    // One request for all members (task 4): the backend applies them in a
+    // single transaction. The old per-member loop could fail part-way and
+    // leave some members saved and others not.
+    const payments = this.members
+      .filter((item) => item.isResponsible !== false)
+      .map((member) => ({ telegramId: member.telegramId, isPaid: Boolean(member.isPaid) }));
+    try {
+      // The response is the complete updated bill, so no re-fetch is needed.
+      updateAgenda = await setAgendaPaymentMembers(this.selectedAgendaId, payments);
+    } catch (error) {
+      // Nothing was saved; fall through to the existing error reply below.
+      console.error("Operation failed", { code: error.code, status: error.status });
     }
 
     if (updateAgenda) {
-      const refreshedAgenda = await getAgendaPaymentById(this.selectedAgendaId);
-      const formattedAgenda = agendaFormatter(refreshedAgenda || updateAgenda);
+      const formattedAgenda = agendaFormatter(updateAgenda);
 
       this.bot.editMessageText(formattedAgenda, {
         chat_id: msg.chat.id,

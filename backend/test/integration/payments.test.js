@@ -138,3 +138,66 @@ test("controller reports paid-edit conflicts and invalid precision without hidin
   assert.equal(response.code,400);
   assert.match(response.body.error,/two decimal places/);
 });
+
+// Task 4 (docs/codebase-analysis-tasks.md): bulk member payment states are all-or-nothing.
+test("bulk payments update several members in one transaction and mark the bill fully paid", options, async () => {
+  const bill = await createBill();
+  const updated = await agenda.setAgendaMemberPayments(bill.id, [{telegramId:222,isPaid:true},{telegramId:111,isPaid:true}]);
+  assert.deepEqual(updated.members.filter(m=>m.isResponsible).map(m=>m.isPaid),[true,true]);
+  assert.equal(updated.isFullyPaid,true);
+  const unpaid = await agenda.setAgendaMemberPayments(bill.id, [{telegramId:111,isPaid:false}]);
+  assert.equal(unpaid.isFullyPaid,false);
+});
+
+test("bulk payments roll back every member when one target is not responsible", options, async () => {
+  const bill = await createBill(); // responsible: 111, 222 (333 is in the group but not on the bill)
+  await assert.rejects(
+    agenda.setAgendaMemberPayments(bill.id, [{telegramId:111,isPaid:true},{telegramId:333,isPaid:true}]),
+    {status:400, code:"NOT_RESPONSIBLE"},
+  );
+  const after = await agenda.getAgendaPaymentById(bill.id);
+  assert.deepEqual(after.members.filter(m=>m.isResponsible).map(m=>m.isPaid),[false,false], "111 must not be saved alone");
+  assert.equal(after.isFullyPaid,false);
+});
+
+test("bulk payments keep the original paid_at for members who were already paid", options, async () => {
+  const bill = await createBill();
+  await agenda.setAgendaMemberPayments(bill.id, [{telegramId:111,isPaid:true}]);
+  await db.query(`UPDATE agenda_payment_members SET paid_at='2026-01-02T03:04:05Z'
+    WHERE agenda_payment_id=$1 AND user_id=(SELECT id FROM users WHERE telegram_id=111)`, [bill.id]);
+  await agenda.setAgendaMemberPayments(bill.id, [{telegramId:111,isPaid:true},{telegramId:222,isPaid:true}]);
+  const row = await db.query(`SELECT paid_at FROM agenda_payment_members
+    WHERE agenda_payment_id=$1 AND user_id=(SELECT id FROM users WHERE telegram_id=111)`, [bill.id]);
+  assert.equal(row.rows[0].paid_at.toISOString(),"2026-01-02T03:04:05.000Z");
+});
+
+test("bulk payments wait for an in-flight edit lock on the bill", options, async () => {
+  const bill = await createBill();
+  const blocker = await db.getClient();
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query("SELECT id FROM agenda_payments WHERE id=$1 FOR UPDATE", [bill.id]);
+    let settled = false;
+    const pending = agenda.setAgendaMemberPayments(bill.id, [{telegramId:111,isPaid:true}]).finally(()=>{settled=true;});
+    await new Promise(resolve=>setTimeout(resolve,100));
+    assert.equal(settled,false,"the batch must wait for the bill lock");
+    await blocker.query("COMMIT");
+    assert.equal((await pending).members.find(m=>m.telegramId===111).isPaid,true);
+  } finally { await blocker.query("ROLLBACK").catch(()=>{}); blocker.release(); }
+});
+
+test("bulk payment controller returns 400 with the reason, and 404 for a missing bill", options, async () => {
+  const { updatePayments } = await import("../../src/controllers/paymentMembers.controller.js");
+  const bill = await createBill();
+  const response = () => ({status(code) {this.code=code;return this;},json(body) {this.body=body;return this;}});
+  const next = error => assert.fail(`Unexpected error middleware: ${error.code}`);
+  for (const payments of [[], [{telegramId:111,isPaid:"true"}], [{telegramId:111,isPaid:true},{telegramId:111,isPaid:false}], [{telegramId:333,isPaid:true}]]) {
+    const res = response();
+    await updatePayments({params:{id:bill.id},body:{payments}},res,next);
+    assert.equal(res.code,400,JSON.stringify(payments));
+    assert.ok(res.body.error);
+  }
+  const missing = response();
+  await updatePayments({params:{id:"00000000-0000-0000-0000-000000000000"},body:{payments:[{telegramId:111,isPaid:true}]}},missing,next);
+  assert.equal(missing.code,404);
+});
