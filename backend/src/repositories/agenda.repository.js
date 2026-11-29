@@ -1,5 +1,6 @@
 import { moneyToCents, formatCents, equalShareCents } from "../utils/money.js";
 import { getClient, query } from "../db/postgres.js";
+import { rethrowDatabaseError, toClientError } from "../db/errors.js";
 import {
   upsertUser,
 } from "./users.repository.js";
@@ -464,12 +465,16 @@ async function insetAgendaPayment(data, next) {
 
     return next(mapAgenda(inserted));
   } catch (err) {
-    await db.query("ROLLBACK");
+    // A lost connection can make ROLLBACK fail too; keep the original error.
+    await db.query("ROLLBACK").catch(() => {});
     console.error("Database operation failed", { code: err.code });
     if (err.status) {
       return next({ error: err.message, status: err.status });
     }
-    return next(false);
+    // Bad request data (e.g. a null required field): existing 400 response.
+    if (toClientError(err)) return next(false);
+    // Anything else (outage, bug) is a server error, not "could not be created".
+    throw err;
   } finally {
     db.release();
   }
@@ -489,6 +494,7 @@ async function getAllAgendaPaymentBySender(senderId) {
              LEFT JOIN agenda_payment_members apm ON apm.agenda_payment_id = ap.id
              LEFT JOIN users member_user ON member_user.id = apm.user_id
              WHERE (creator.telegram_id = $1 OR (member_user.telegram_id = $1 AND apm.is_responsible = TRUE))
+    // Our own validation (403 group membership, 400 amount) keeps its reason.
               AND ap.is_fully_paid = FALSE
              ORDER BY ap.created_at ASC`,
       [senderId],
@@ -499,8 +505,8 @@ async function getAllAgendaPaymentBySender(senderId) {
     );
     return rows.filter(Boolean);
   } catch (error) {
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    // Previously false, which the bot showed as "you have no bills".
+    return rethrowDatabaseError(error);
   }
 }
 
@@ -523,8 +529,9 @@ async function getAllAgendaPayment(next) {
     );
     return next(rows.filter(Boolean));
   } catch (err) {
-    console.error("Database operation failed", { code: err.code });
-    return next(false);
+    // Previously next(false): the API answered 200 false and the reminder
+    // scheduler silently sent nothing.
+    return rethrowDatabaseError(err);
   }
 }
 
@@ -545,8 +552,7 @@ async function getAgendaPaymentById(id) {
   try {
     return mapAgenda(await getAgendaRow({ query }, id)) || false;
   } catch (error) {
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    return rethrowDatabaseError(error);
   }
 }
 
@@ -557,6 +563,7 @@ async function getAgendaPaymentById(id) {
  */
 async function deleteAgendaPayment(id) {
   if (!id) {
+    // false still means "no such bill" (404); errors are no longer folded into it.
     return false;
   }
 
@@ -574,9 +581,8 @@ async function deleteAgendaPayment(id) {
 
     return mapAgenda(row) || false;
   } catch (error) {
-    await db.query("ROLLBACK");
-    console.error("Error occurred during query:", { code: error.code, status: error.status });
-    return false;
+    await db.query("ROLLBACK").catch(() => {});
+    return rethrowDatabaseError(error);
   } finally {
     db.release();
   }
@@ -663,10 +669,10 @@ async function updateAgendaPayment(id, data, senderId = null) {
     await db.query("COMMIT");
     return mapAgenda(updated) || false;
   } catch (error) {
-    await db.query("ROLLBACK");
-    if (error.status) throw error;
-    console.error("Error occurred during query:", { code: error.code });
-    return false;
+    await db.query("ROLLBACK").catch(() => {});
+    // Validation errors (400/409) and bad data keep a 4xx status; anything else
+    // is a 500 instead of the former false -> 404 "not found".
+    return rethrowDatabaseError(error);
   } finally {
     db.release();
   }

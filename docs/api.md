@@ -53,4 +53,4 @@ Ordinary members using bill PATCH must specify their own target Telegram ID, pro
 - `400`/`413`: malformed/oversized request or validation failure.
 - `500`: unexpected server failure; response omits internal error details.
 
-Some legacy repositories swallow database errors and return `false`, which controllers can report as 400/404. This remains a known limitation; do not use 404 alone to conclude that a database operation succeeded or failed for business reasons.
+Database failures (connection loss, timeouts, unexpected errors) return `500`; they are no longer reported as 404 "not found", 400 "could not be created" or a `false` body. Errors caused by the request's own data keep a 4xx status: a duplicate value (for example a PIX key that is already registered) returns `409` on both create and update, and a missing required field, an invalid ID/date/number or a reference to a missing row returns `400`. A `404` now means the resource does not exist.

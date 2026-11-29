@@ -19,9 +19,9 @@ function createAgendaPayment(data) {
  * @return {Promise<Array>} The all agenda payments.
  */
 function getAllAgendaPayments() {
-  return new Promise((resolve) => {
-    getAllAgendaPayment(resolve);
-  });
+  // Return the repository's promise (not a resolve-only wrapper) so a thrown
+  // database error reaches the controller instead of leaving the request pending.
+  return getAllAgendaPayment((agendas) => agendas);
 }
 
 /**

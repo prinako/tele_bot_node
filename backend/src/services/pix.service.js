@@ -4,10 +4,11 @@ import {
   updatePix,
 } from "../repositories/pix.repository.js";
 
+// The repositories take a callback but also return its result. Return their
+// promise directly: a resolve-only `new Promise` wrapper would drop a thrown
+// database error and leave the request pending forever.
 function registerPix(data) {
-  return new Promise((resolve) => {
-    insetPix(data, resolve);
-  });
+  return insetPix(data, (result) => result);
 }
 
 async function getPixBySenderBank(senderId, bank) {
@@ -15,9 +16,7 @@ async function getPixBySenderBank(senderId, bank) {
 }
 
 function updatePixKey(id, data) {
-  return new Promise((resolve) => {
-    updatePix(id, data, resolve);
-  });
+  return updatePix(id, data, (result) => result);
 }
 
 export { getPixBySenderBank, registerPix, updatePixKey };

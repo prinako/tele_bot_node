@@ -57,7 +57,8 @@ test("invalid edits roll back the amount and membership together", options, asyn
   assert.equal(original.amount, "10.00");
   assert.deepEqual(original.members.filter(m => m.isResponsible).map(m => m.telegramId).sort(), [111,222]);
   await assert.rejects(agenda.updateAgendaPayment(bill.id, {members:[]}), {status:400});
-  assert.equal(await agenda.updateAgendaPayment(bill.id, {amount:"12.00",members:[111,333],title:null}),false);
+  // Task 6: a NOT NULL violation is a 400 client error (previously false -> 404).
+  await assert.rejects(agenda.updateAgendaPayment(bill.id, {amount:"12.00",members:[111,333],title:null}), {status:400, code:"23502"});
   const rolledBack = await agenda.getAgendaPaymentById(bill.id);
   assert.equal(rolledBack.amount,"10.00");
   assert.deepEqual(rolledBack.members.filter(m=>m.isResponsible).map(m=>m.telegramId).sort(),[111,222]);

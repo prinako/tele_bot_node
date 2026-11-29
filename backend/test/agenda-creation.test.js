@@ -73,9 +73,11 @@ test("successful creation resolves with the bill and releases its client", async
   assert.equal(fixture.released, true);
 });
 
-test("failed transaction retains the failure response and rolls back/releases", async () => {
+// Task 6: an unexpected database error is no longer folded into `false`
+// (answered 400 "could not be created"); it propagates for a 500.
+test("failed transaction propagates the error and rolls back/releases", async () => {
   const fixture = transactionFixture({ failInsert: true });
-  assert.equal(await createAgendaPayment(draft), false);
+  await assert.rejects(createAgendaPayment(draft), { message: "Test insert failure" });
   assert.equal(fixture.statements.at(-1), "ROLLBACK");
   assert.equal(fixture.statements.includes("COMMIT"), false);
   assert.equal(fixture.released, true);

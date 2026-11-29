@@ -190,12 +190,10 @@ function getAllAgendaPayment(next) {
 }
 
 async function getAllAgendaPaymentBySender(senderId) {
-  try {
-    return await getAgendaPaymentsByUser(senderId);
-  } catch (error) {
-    console.error("Operation failed", { code: error.code, status: error.status });
-    return false;
-  }
+  // Errors propagate (task 6). Returning false here made /pagou and /whopaid
+  // answer "no bills" during a backend failure; now the user guard replies
+  // "Não foi possível concluir a operação agora." and logs the status.
+  return getAgendaPaymentsByUser(senderId);
 }
 
 async function insetPix(data, next) {
