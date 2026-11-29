@@ -157,6 +157,14 @@ async function markAgendaPaymentMemberPaid(id, telegramId) {
   });
 }
 
+// Sets several members' payment states atomically: all are saved or none are.
+async function setAgendaPaymentMembers(id, payments) {
+  return request(`/api/agenda/${id}/members`, {
+    method: "PATCH",
+    body: JSON.stringify({ payments }),
+  });
+}
+
 async function markAgendaPaymentMemberUnpaid(id, telegramId) {
   return request(`/api/agenda/${id}/members/${telegramId}/unpaid`, {
     method: "PATCH",
@@ -230,6 +238,7 @@ export {
   markAgendaPaymentMemberPaid,
   markAgendaPaymentMemberUnpaid,
   registerPix,
+  setAgendaPaymentMembers,
   updateAgendaPayment,
   updatePixWithCallback as updatePix,
   upsertBotInstallation,

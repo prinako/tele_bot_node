@@ -38,6 +38,9 @@ Browser code uses `credentials: "include"`. Do not expose the bot credential in 
 | `PATCH/DELETE /api/agenda/:id` | Creator or admin; member PATCH restricted to own payment status |
 | `PATCH /api/agenda/:id/members/:telegramId/paid` | Creator, target responsible member, or admin |
 | `PATCH /api/agenda/:id/members/:telegramId/unpaid` | Same policy as paid |
+| `PATCH /api/agenda/:id/members` | Creator or admin for any responsible member; others only their own responsible share |
+
+`PATCH /api/agenda/:id/members` takes `{"payments": [{"telegramId": 123, "isPaid": true}, …]}` (1–100 entries, each member once, `isPaid` a boolean) and applies every entry in one transaction: if any entry targets someone who is not a responsible member, nothing is saved and the response is 400 with the reason. A missing bill returns 404. Members other than the creator may list only themselves and send no other fields. An already-paid member keeps their original `paid_at`. The response is the complete updated bill.
 
 Ordinary members using bill PATCH must specify their own target Telegram ID, provide `isPaid`, and supply no bill-edit fields. Creator/admin PATCH without a target can update all responsible members' payment flags. Amounts accept at most two decimal places. Each equal share rounds upward to a cent; the bill keeps its original amount. Bill responses add `allocatedAmount` and `surplusAmount` as decimal strings. Amount/member edits recalculate shares atomically and return 409 if any current responsible member is paid; explicitly mark those payments unpaid first. See the [implementation policy](project-review-implementation.md).
 
