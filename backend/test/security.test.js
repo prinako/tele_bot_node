@@ -180,6 +180,21 @@ test("bulk member payments: creator sets anyone, members only their own responsi
   const outsider = await harness(t, { membership: false });
   assert.equal((await patch(outsider, payments(456))).status, 403);
 });
+test("reminder history: only the scheduler (no actor) may claim and release; Telegram users never", async (t) => {
+  const scheduler = (h, path, method, body) => h.request(path, { token: config.botApiToken, method, body });
+  const h = await harness(t, { creator: true });
+  assert.equal((await scheduler(h, "/api/agenda/b1/reminders", "POST", { reminderDate: "2026-11-29", daysLeft: 0 })).status, 200);
+  assert.equal((await scheduler(h, "/api/agenda/b1/reminders/2026-11-29", "DELETE")).status, 200);
+  for (const [path, method] of [["/api/agenda/b1/reminders", "GET"], ["/api/agenda/b1/reminders", "PATCH"],
+    ["/api/agenda/b1/reminders/2026-11-29", "POST"], ["/api/agenda/b1", "POST"], ["/api/agenda/b1/reminders/x/y", "DELETE"]]) {
+    const response = await scheduler(h, path, method, method === "GET" ? undefined : {});
+    assert.equal(response.status, 403, `${method} ${path}`);
+    assert.deepEqual(await response.json(), { error: "Telegram identity required" });
+  }
+  // Even the bill's creator, acting through the bot, cannot touch reminder history.
+  assert.equal((await h.bot("/api/agenda/b1/reminders", { method: "POST", body: { reminderDate: "2026-11-29", daysLeft: 0 } })).status, 403);
+  assert.equal((await h.bot("/api/agenda/b1/reminders/2026-11-29", { method: "DELETE" })).status, 403);
+});
 test("outsider cannot read a group bill or its members", async (t) => {
   const h = await harness(t, { membership: false });
   assert.equal((await h.bot("/api/agenda/bill")).status, 403);

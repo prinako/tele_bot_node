@@ -33,7 +33,7 @@ Blocked Telegram users cannot execute business operations, even if `is_admin=tru
 
 Only configured exact origins receive credentialed CORS access. Login and session-authenticated writes additionally require a matching `Origin`, protecting against CSRF. No state-changing GET routes are used for authentication. Cookie credentials stay out of localStorage and JavaScript.
 
-`/health` is public and reports process liveness, not database readiness. Other API routes require a service credential or browser session. Service calls without a delegated actor are limited to registration endpoints and the scheduler's pending-bill read. A user ID in a URL or JSON body is a target, never proof of caller identity.
+`/health` is public and reports process liveness, not database readiness. Other API routes require a service credential or browser session. Service calls without a delegated actor are limited to registration endpoints, the scheduler's pending-bill read, and the scheduler's reminder-history claim/release (`POST /api/agenda/:id/reminders`, `DELETE /api/agenda/:id/reminders/:date`). Telegram users, including a bill's creator, cannot use the reminder-history routes. A user ID in a URL or JSON body is a target, never proof of caller identity.
 
 ## Operational limits
 
@@ -41,5 +41,6 @@ Only configured exact origins receive credentialed CORS access. Login and sessio
 - Restrict backend/Adminer host ports and back up PostgreSQL. Adminer has independent database authentication.
 - Membership means recorded presence; departure/revocation synchronization with Telegram is future work.
 - Browser login is a single shared administrator account; there is no per-browser-admin audit identity or MFA.
+- Login attempts are limited to 10 per client per minute. Behind nginx this is per real client only when `TRUST_PROXY` lists the proxy hops; unset, all browsers share one bucket that anyone reaching the panel can exhaust. Addresses in `TRUST_PROXY` are trusted to report the client IP. See [trusted proxies](configuration.md#trusted-proxies-for-login-rate-limiting).
 - Authorization checks and repository mutations are separate operations. A concurrent permission or membership change can race an in-flight request; recheck in the same transaction if strict revocation semantics are required.
 - Business audit logging, persistent sessions, persistent throttling, full callback replay protection and per-conversation durable state are future work.

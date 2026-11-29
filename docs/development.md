@@ -8,6 +8,7 @@ npm ci --prefix tele_bot
 npm ci --prefix admin_panel
 npm test --prefix backend
 npm test --prefix tele_bot
+npm test --prefix admin_panel
 npm run test:sdk --prefix tele_bot
 npm run build --prefix admin_panel
 bash scripts/test-postgres.sh
@@ -24,7 +25,9 @@ responses, including an isolated CLI subprocess. They never contact Telegram.
 CI runs the explicit SDK gate after npm ci as well as the complete suite; see
 [Telegram v2](telegram-v2.md).
 
-The checks workflow runs backend/bot tests, the frontend build and disposable PostgreSQL regressions. The database test script creates a memory-backed PostgreSQL 17 container on a random localhost port and removes only that container on exit. It never mounts home-lab data. Default npm tests skip database cases unless this script supplies the isolated database flag and URL. The existing Docker workflow builds images and publishes on its configured branch/tag events. Passing an image build is not a database or live Telegram integration test.
+Admin panel tests use Vitest with jsdom and Testing Library (dev dependencies only; the production image ships only the built static files). They render real pages with `fetch` mocked per test and query by accessible role and label.
+
+The checks workflow runs backend/bot/admin panel tests, the frontend build and disposable PostgreSQL regressions. The database test script creates a memory-backed PostgreSQL 17 container on a random localhost port and removes only that container on exit. It never mounts home-lab data. Default npm tests skip database cases unless this script supplies the isolated database flag and URL. The existing Docker workflow builds images and publishes on its configured branch/tag events. Passing an image build is not a database or live Telegram integration test.
 
 ## Local processes without Docker
 
@@ -34,8 +37,8 @@ Backend startup applies database DDL. Bot startup starts live polling and schedu
 
 ## Current backlog
 
-- Durable interaction persistence and reminder delivery history. Flows currently expire
-  after 15 minutes and restart invalidates keyboards; reminder reruns can duplicate messages.
+- Durable interaction persistence. Flows currently expire after 15 minutes and restart
+  invalidates keyboards. (Reminder delivery history is durable since task 14.)
 - `/delete` Telegram command remains a placeholder; authorized deletion is available through the admin panel/API.
 - Recorded membership removal and bot installation status updates from Telegram membership events.
 - Broader real PostgreSQL authorization integration coverage and live Telegram smoke checks in a disposable environment. Payment/write/schema regressions now run against disposable PostgreSQL.

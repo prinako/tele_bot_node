@@ -13,6 +13,9 @@ const env = {
     adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '',
     cookieSecure: process.env.COOKIE_SECURE !== 'false',
     corsOrigins: (process.env.CORS_ORIGINS || '').split(',').map(v => v.trim()).filter(Boolean),
+    // Proxies whose X-Forwarded-For is trusted for the client IP (login throttle).
+    // Unset: trust none. See security/proxyTrust.js and docs/configuration.md.
+    trustProxy: process.env.TRUST_PROXY || '',
 };
 
 export default env;

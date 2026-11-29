@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { escapeHtml, mentionHtml } from "../src/utilities/telegram_html.js";
 import agendaFormatter from "../src/utilities/agenda_formatter.js";
 import SchedulesEveryday from "../src/schedules/schedules_everyday.js";
+import { memoryReminderHistory } from "../test-support/reminderHistory.js";
 
 const bill = (extra = {}) => ({
-  date: "04/11/2026", chatId: -10, title: "Test", amount: "10.00", description: "Test",
+  id: "bill-1", date: "04/11/2026", chatId: -10, title: "Test", amount: "10.00", description: "Test",
   bank: "Inter", pix: "fake-key", members: [], ...extra,
 });
 
@@ -13,6 +14,7 @@ async function remind(isoNow, agenda) {
   const sent = [];
   const scheduler = new SchedulesEveryday({ async sendMessage(chat, text, options) { sent.push({ chat, text, options }); } }, {
     now: () => new Date(isoNow), loadAgendas: async () => [agenda], schedule: () => ({ destroy() {} }),
+    ...memoryReminderHistory(),
   });
   await scheduler._checkIfNeedToNotify();
   return sent;
@@ -29,7 +31,7 @@ test("user-typed bill text cannot inject formatting into the HTML message", () =
     members: [{ telegramId: 1, displayName: "Ana <script>", isResponsible: true, isPaid: false }],
   }));
   // Markdown markers are now plain text; HTML markup typed by users is escaped.
-  assert.match(text, /<b>ATTENTION CONTA_LUZ &amp; &lt;B&gt; BILL<\/b>/);
+  assert.match(text, /<b>ATENÇÃO: FATURA CONTA_LUZ &amp; &lt;B&gt;<\/b>/);
   assert.match(text, /Descrição da fatura: \*50%\* &lt;i&gt;x&lt;\/i&gt;/);
   assert.match(text, /<code>joao_silva@x\.com<\/code>/);
   assert.match(text, /Ana &lt;script&gt;/);

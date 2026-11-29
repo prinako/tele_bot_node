@@ -8,6 +8,7 @@ import botInstallationsRoutes from "./routes/botInstallations.routes.js";
 import healthRoutes from "./routes/health.routes.js";
 import paymentMembersRoutes from "./routes/paymentMembers.routes.js";
 import pixRoutes from "./routes/pix.routes.js";
+import remindersRoutes from "./routes/reminders.routes.js";
 import usersRoutes from "./routes/users.routes.js";
 import { error as logError } from "./utils/logger.js";
 
@@ -15,11 +16,17 @@ import env from "./config/env.js";
 import { query } from "./db/postgres.js";
 import { createAuthentication } from "./security/auth.js";
 import { createAuthorization } from "./security/authorize.js";
+import { parseTrustProxy } from "./security/proxyTrust.js";
 
 export function createApp({ config = env, dbQuery = query, now } = {}) {
   const app = express();
   const authentication = createAuthentication(config, { now });
   app.disable("x-powered-by");
+  // Task 12: with trusted proxies configured, req.ip (the login throttle key)
+  // is the real client from X-Forwarded-For. Unset: req.ip is the socket peer.
+  // An invalid value throws here, so the backend refuses to start.
+  const trustProxy = parseTrustProxy(config.trustProxy);
+  if (trustProxy) app.set("trust proxy", trustProxy);
 
   app.use(cors({
     origin: config.corsOrigins,
@@ -47,6 +54,7 @@ export function createApp({ config = env, dbQuery = query, now } = {}) {
   app.use(pixRoutes);
   app.use(agendaRoutes);
   app.use(paymentMembersRoutes);
+  app.use(remindersRoutes);
 
   app.use((req, res) => {
     res.status(404).json({ error: `Route not found: ${req.method} ${req.path}` });

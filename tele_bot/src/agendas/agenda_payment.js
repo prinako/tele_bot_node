@@ -1,6 +1,14 @@
 import { moneyToCents, formatCents, equalShareCents } from "../utilities/money.js";
 import moment from "moment";
 import { belemToday, nextDueYear } from "../utilities/calendar.js";
+import { characters, LIMITS } from "../utilities/limits.js";
+
+// Month names shown to users (task 13). Button callback data keeps the English
+// moment.months() names, so only the labels change; index i is the same month.
+// A fixed list rather than moment.locale("pt-br"), which would change moment's
+// global state for all other code using it.
+const MONTH_NAMES_PT = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 import agendaFormatter from "../utilities/agenda_formatter.js";
 import getMemberName from "../utilities/get_member_name.js";
 import generateBankKeyboard from "../utilities/generate_banks_keyboard.js";
@@ -42,7 +50,6 @@ class AgendaPayment {
     this._selectedDescription = "";
     this._selectedPix = "";
     this._selectedBank = "";
-    this._stageTracker = false;
     this.chat_id = "";
     this.message_id = "";
     this.message_thread_id = "";
@@ -173,12 +180,6 @@ class AgendaPayment {
     return this._selectedBank;
   }
 
-  set stageTracker(v) {
-    this._stageTracker = v;
-  }
-  get stageTracker() {
-    return this._stageTracker;
-  }
 
   set chat_id(v) {
     this._chat_id = v;
@@ -328,19 +329,17 @@ class AgendaPayment {
    * @return {Object[][]} a 2D array of objects where each object has a text and a callback_data property
    */
   generateMonthKeyboard() {
-    const months = moment.months();
+    const buttons = moment.months().map((englishName, index) => ({
+      // The text to be displayed on the button (Portuguese)
+      text: MONTH_NAMES_PT[index],
+      // The callback data that will be sent when the button is clicked (unchanged)
+      callback_data: `month_${englishName}`,
+    }));
     const monthsInRows = [];
-    for (let i = 0; i < months.length; i += 3) {
-      monthsInRows.push(months.slice(i, i + 3));
+    for (let i = 0; i < buttons.length; i += 3) {
+      monthsInRows.push(buttons.slice(i, i + 3));
     }
-    return monthsInRows.map((month) =>
-      month.map((m) => ({
-        // The text to be displayed on the button
-        text: m,
-        // The callback data that will be sent when the button is clicked
-        callback_data: `month_${m}`,
-      }))
-    );
+    return monthsInRows;
   }
   /**
    * Generates a keyboard for selecting days of a given month.
@@ -474,6 +473,13 @@ class AgendaPayment {
 
     switch (this.stage) {
       case "newPix": {
+        // Task 11: ask again now rather than fail when the bill is submitted.
+        if (characters(userText) > LIMITS.pix) {
+          await this.bot.sendMessage(chatId, `A chave PIX pode ter no máximo ${LIMITS.pix} caracteres. Por favor, digite a chave PIX novamente:`, {
+            message_thread_id: messageThreadId,
+          });
+          return false;
+        }
         // Save first; only a successfully registered key may be used on the bill.
         const saved = await this.savePix({
           pix: userText,
@@ -497,6 +503,15 @@ class AgendaPayment {
       }
 
       case "title":
+        // Task 11: the backend rejects longer titles; ask again in this step.
+        if (characters(userText) > LIMITS.title) {
+          await this.bot.sendMessage(
+            chatId,
+            `O título pode ter no máximo ${LIMITS.title} caracteres. Por favor, digite um título mais curto:`,
+            { message_thread_id: messageThreadId },
+          );
+          return false;
+        }
         this.selectedTitle = userText;
         this.stage = "amount";
         this.bot.sendMessage(chatId, "Por favor, qual é o valor da fatura?", {
@@ -770,7 +785,7 @@ class AgendaPayment {
     this.stage = "selectDay";
 
     this.bot.editMessageText(
-      `You selected the month of ${selectedMonth} ${year}. Now select the day:`,
+      `Você selecionou ${MONTH_NAMES_PT[month - 1]} de ${year}. Agora selecione o dia:`,
       {
         chat_id: this.chat_id,
         message_id: this.message_id,

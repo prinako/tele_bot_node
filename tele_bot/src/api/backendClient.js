@@ -38,15 +38,6 @@ async function upsertUser(user) {
   });
 }
 
-/*
-*/
-async function getUsers(users) {
-  return request("/api/users-ids/telegramIds", {
-    method: "GET",
-    body: JSON.stringify(users),
-  });
-}
-
 async function upsertBotInstallation(data) {
   return request("/api/bot-installations/upsert", {
     method: "POST",
@@ -157,6 +148,23 @@ async function markAgendaPaymentMemberPaid(id, telegramId) {
   });
 }
 
+// Reminder history (task 14): claim today's reminder before sending it.
+// true = send it; false = already claimed (sent or being sent) today.
+async function claimReminder(id, reminderDate, daysLeft) {
+  const result = await request(`/api/agenda/${id}/reminders`, {
+    method: "POST",
+    body: JSON.stringify({ reminderDate, daysLeft }),
+  });
+  return result?.claimed === true;
+}
+
+// Undo a claim after a failed send so a later run can retry.
+async function releaseReminder(id, reminderDate) {
+  return request(`/api/agenda/${id}/reminders/${encodeURIComponent(reminderDate)}`, {
+    method: "DELETE",
+  });
+}
+
 // Sets several members' payment states atomically: all are saved or none are.
 async function setAgendaPaymentMembers(id, payments) {
   return request(`/api/agenda/${id}/members`, {
@@ -180,22 +188,11 @@ function insetAgendaPayment(data, next) {
     });
 }
 
-function getAllAgendaPayment(next) {
-  getAllAgendaPayments()
-    .then((agendas) => next(agendas))
-    .catch((error) => {
-      console.error("Operation failed", { code: error.code, status: error.status });
-      next(false);
-    });
-}
-
 async function getAllAgendaPaymentBySender(senderId) {
-  try {
-    return await getAgendaPaymentsByUser(senderId);
-  } catch (error) {
-    console.error("Operation failed", { code: error.code, status: error.status });
-    return false;
-  }
+  // Errors propagate (task 6). Returning false here made /pagou and /whopaid
+  // answer "no bills" during a backend failure; now the user guard replies
+  // "Não foi possível concluir a operação agora." and logs the status.
+  return getAgendaPaymentsByUser(senderId);
 }
 
 async function insetPix(data, next) {
@@ -208,22 +205,12 @@ async function insetPix(data, next) {
   }
 }
 
-function updatePixWithCallback(id, data, next) {
-  updatePix(id, data)
-    .then((pix) => next(pix))
-    .catch((error) => {
-      console.error("Operation failed", { code: error.code, status: error.status });
-      next(false);
-    });
-}
-
 export {
   createAgendaPayment,
   deleteAgendaPayment,
   getAgendaPaymentById,
   getAgendaPaymentMembers,
   getAgendaPaymentsByUser,
-  getAllAgendaPayment,
   getAllAgendaPaymentBySender,
   getAllAgendaPayments,
   getBanks,
@@ -235,12 +222,14 @@ export {
   getUserBotInstallations,
   insetAgendaPayment,
   insetPix,
+  claimReminder,
+  releaseReminder,
   markAgendaPaymentMemberPaid,
   markAgendaPaymentMemberUnpaid,
   registerPix,
   setAgendaPaymentMembers,
   updateAgendaPayment,
-  updatePixWithCallback as updatePix,
+  updatePix,
   upsertBotInstallation,
   upsertBotInstallationTopic,
   upsertBotInstallationUser,

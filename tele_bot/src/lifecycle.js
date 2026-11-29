@@ -11,7 +11,13 @@ export async function runBot({ bot, client, flows }, {
   const stop = () => { stopping = true; bot.stop(); };
   // Register lifecycle only at explicit startup. handleUpdate() in tests has no timers.
   const resources = Object.assign(async (_ctx, next) => next(), {
-    init() { if (!stopping) scheduler = createSchedule(client); },
+    init() {
+      if (stopping) return;
+      scheduler = createSchedule(client);
+      // Task 14: send today's missed reminders if starting after 09:00 Belem.
+      // The run is tracked by the scheduler, so close() still waits for it.
+      scheduler.startCatchUp?.();
+    },
     // The scheduler owns its own shutdown: it stops future runs *and* waits for a
     // reminder run already in progress, so the SDK closes only after sends finish.
     async close() { await scheduler?.close(); },

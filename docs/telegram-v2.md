@@ -98,7 +98,8 @@ No backend/database/admin code or payment policy is changed by this migration.
 
 There was no live Telegram smoke test or deployment. Conversations still live in
 one process and are lost on restart; their old buttons are rejected afterwards.
-Reminder delivery history remains non-durable. The `/delete` placeholder remains
+Reminder delivery history is durable in the backend (claim before send; see
+[codebase analysis task 14](codebase-analysis-tasks.md)). The `/delete` placeholder remains
 unchanged. Test transports verify the installed SDK boundary, not Telegram's
 remote server validation or production connectivity.
 

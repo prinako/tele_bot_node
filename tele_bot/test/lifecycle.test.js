@@ -13,6 +13,7 @@ process.env.BACKEND_URL="http://backend.invalid";
 process.env.LOG="false";
 const {createTelegramIntegration}=await import("../src/integration.js");
 const {runBot}=await import("../src/lifecycle.js");
+const {memoryReminderHistory}=await import("../test-support/reminderHistory.js");
 after(()=>{globalThis.fetch=originalFetch;});
 
 for (const signal of ["SIGINT","SIGTERM"]) {
@@ -31,13 +32,15 @@ for (const signal of ["SIGINT","SIGTERM"]) {
     const signals=new EventEmitter();
     let schedules=0;
     let destroyed=0;
+    let catchUps=0;
     const running=runBot(f,{signals,createSchedule:client=>{
       assert.equal(client,f.client);schedules++;
-      return {async close(){destroyed++;}};
+      return {startCatchUp(){catchUps++;},async close(){destroyed++;}};
     }});
     await started;
     assert.equal(f.bot.isRunning(),true);
     assert.equal(schedules,1);
+    assert.equal(catchUps,1,"startup runs today's reminder catch-up once");
     signals.emit(signal);
     await running;
     assert.equal(f.bot.isRunning(),false);
@@ -110,7 +113,10 @@ test("SIGTERM during a reminder run waits for its sends before closing the bot",
     sendMessage:(...args)=>{reminderSends.push(args[0]);return client.sendMessage(...args);},
   },{
     now:()=>new Date("2026-11-04T12:00:00Z"),
-    loadAgendas:async()=>{await gate;return [{date:"04/11/2026",chatId:-10,title:"Test",amount:"10.00",description:"Test",bank:"Test",pix:"fake-key"}];},
+    // 12:00 UTC is 09:00 in Belem, so startup catch-up begins this same run;
+    // the history makes the later fire() share it instead of sending twice.
+    ...memoryReminderHistory(),
+    loadAgendas:async()=>{await gate;return [{id:"bill-1",date:"04/11/2026",chatId:-10,title:"Test",amount:"10.00",description:"Test",bank:"Test",pix:"fake-key"}];},
     schedule:(_expr,fn)=>{fire=fn;return {destroy(){}};},
   })}).finally(()=>{settled=true;});
   await started;
