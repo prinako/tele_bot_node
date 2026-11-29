@@ -127,7 +127,7 @@ test("real middleware finishes an agenda without changing exact-cent preview or 
     assert.equal(JSON.parse(insert.options.body).amount,"10.00");
     const summary=f.telegramCalls.find(c=>c.method==="sendMessage" && c.params.text.includes("Total das cotas"));
     assert.match(summary.params.text,/Excedente de arredondamento: R\$ 0\.02/);
-    assert.equal(summary.params.parse_mode,"Markdown");
+    assert.equal(summary.params.parse_mode,"HTML");
     await f.bot.handleUpdate({...done,callback_query:{...done.callback_query,id:"old-done"}});
     assert.equal(f.backendCalls.filter(c=>c.path==="/api/agenda" && c.options.method==="POST").length,1);
   } finally {f.flows.dispose();await f.bot.close();}
@@ -146,7 +146,7 @@ test("scheduled reminders use real v2 parameter encoding without an acting user"
   const call=f.telegramCalls.find(c=>c.method==="sendMessage");
   assert.equal(call.params.chat_id,"-10");
   assert.equal(call.params.message_thread_id,"73");
-  assert.equal(call.params.parse_mode,"Markdown");
+  assert.equal(call.params.parse_mode,"HTML");
   assert.match(call.params.text,/Faltam 1 dia/);
   assert.match(call.params.text,/Excedente de arredondamento: R\$ 0\.02/);
   assert.equal(scheduled[2].timezone,"America/Belem");
