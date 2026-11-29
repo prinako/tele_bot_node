@@ -21,4 +21,12 @@ function treatJsAsJsx() {
 
 export default defineConfig({
   plugins: [react()],
+  // Vitest (task 15, docs/codebase-analysis-tasks.md). Tests live in test/ like
+  // the backend and bot; jsdom provides the browser DOM. Not used by the build.
+  test: {
+    environment: "jsdom",
+    include: ["test/**/*.test.{js,jsx}"],
+    setupFiles: ["test/setup.js"],
+    restoreMocks: true,
+  },
 });
