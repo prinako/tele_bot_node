@@ -38,15 +38,6 @@ async function upsertUser(user) {
   });
 }
 
-/*
-*/
-async function getUsers(users) {
-  return request("/api/users-ids/telegramIds", {
-    method: "GET",
-    body: JSON.stringify(users),
-  });
-}
-
 async function upsertBotInstallation(data) {
   return request("/api/bot-installations/upsert", {
     method: "POST",
@@ -180,15 +171,6 @@ function insetAgendaPayment(data, next) {
     });
 }
 
-function getAllAgendaPayment(next) {
-  getAllAgendaPayments()
-    .then((agendas) => next(agendas))
-    .catch((error) => {
-      console.error("Operation failed", { code: error.code, status: error.status });
-      next(false);
-    });
-}
-
 async function getAllAgendaPaymentBySender(senderId) {
   // Errors propagate (task 6). Returning false here made /pagou and /whopaid
   // answer "no bills" during a backend failure; now the user guard replies
@@ -206,22 +188,12 @@ async function insetPix(data, next) {
   }
 }
 
-function updatePixWithCallback(id, data, next) {
-  updatePix(id, data)
-    .then((pix) => next(pix))
-    .catch((error) => {
-      console.error("Operation failed", { code: error.code, status: error.status });
-      next(false);
-    });
-}
-
 export {
   createAgendaPayment,
   deleteAgendaPayment,
   getAgendaPaymentById,
   getAgendaPaymentMembers,
   getAgendaPaymentsByUser,
-  getAllAgendaPayment,
   getAllAgendaPaymentBySender,
   getAllAgendaPayments,
   getBanks,
@@ -238,7 +210,7 @@ export {
   registerPix,
   setAgendaPaymentMembers,
   updateAgendaPayment,
-  updatePixWithCallback as updatePix,
+  updatePix,
   upsertBotInstallation,
   upsertBotInstallationTopic,
   upsertBotInstallationUser,

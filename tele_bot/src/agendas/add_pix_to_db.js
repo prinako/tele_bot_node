@@ -1,6 +1,6 @@
 // const generateBankKeyboard = require('../utilities/generate_banks_keyboard');
 
-import { insetPix, updatePix } from "../api/backendClient.js";
+import { insetPix } from "../api/backendClient.js";
 import generateBankKeyboard from "../utilities/generate_banks_keyboard.js";
 
 class AddPixToDB {
@@ -118,11 +118,6 @@ class AddPixToDB {
         },
       );
     }
-  }
-
-  async addPixToDB(callbackQuery) {
-    // Get the user ID of the message
-    const msg = callbackQuery.message;
   }
 
   acceptsText() { return this.stage === "pix"; }

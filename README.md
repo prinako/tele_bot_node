@@ -113,7 +113,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 | `VITE_BACKEND_URL` | No | `http://localhost:3000` in development | Browser-visible API URL compiled into a development admin build. |
 | `ALLOWED_USERS` | No | Empty (block new ordinary users) | Comma-separated Telegram IDs used to set `is_allowed` when a user is first registered. |
 | `ADMIN_USERS` | No | Empty | Comma-separated Telegram IDs used to set `is_admin` when a user is first registered. |
-| `CHAT_ID` | No | — | Legacy chat ID consumed by the unused `constant_payment` helper. |
+| `CHAT_ID` | No | — | Legacy setting; not used by the current code. Kept so existing `.env`/Compose files stay valid. |
 | `BILLS_THREAD_ID` | No | — | Fallback topic for new bills when the selected installation has no configured topic. |
 | `PAID_THREAD_ID` | No | — | Fallback topic for payment confirmations when the selected installation has no configured topic. |
 | `LOG` | No | `false` | Enables additional logging when set to `true`. |

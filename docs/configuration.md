@@ -22,7 +22,7 @@ Compose reads `.env` for interpolation. Outside Compose, each Node process uses 
 | `ADMIN_USERS` | Backend | Telegram IDs initially marked admin and allowed when first registered |
 | `BILLS_THREAD_ID` | Bot | Legacy fallback for new-bill topic when no installation setting exists |
 | `PAID_THREAD_ID` | Bot | Legacy fallback for payment-confirmation topic |
-| `CHAT_ID` | Bot | Legacy constant-payment helper value |
+| `CHAT_ID` | Bot | Legacy; not used by the current code (its only consumer was removed). Kept for configuration compatibility |
 | `LOG` | Services | Extra diagnostics only when exactly `true`; do not log user payloads |
 
 The panel's admin password is separate from Telegram admin flags. `ADMIN_USERS` grants backend administration to authenticated bot-delegated Telegram identities; it does not create a browser password. The browser session has a fixed one-hour lifetime.

@@ -740,7 +740,6 @@ async function setAgendaMemberPayments(id, payments) {
   }
 }
 
-export default {};
 
 export {
   deleteAgendaPayment,

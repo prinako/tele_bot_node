@@ -42,7 +42,6 @@ class AgendaPayment {
     this._selectedDescription = "";
     this._selectedPix = "";
     this._selectedBank = "";
-    this._stageTracker = false;
     this.chat_id = "";
     this.message_id = "";
     this.message_thread_id = "";
@@ -173,12 +172,6 @@ class AgendaPayment {
     return this._selectedBank;
   }
 
-  set stageTracker(v) {
-    this._stageTracker = v;
-  }
-  get stageTracker() {
-    return this._stageTracker;
-  }
 
   set chat_id(v) {
     this._chat_id = v;
