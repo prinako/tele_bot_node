@@ -426,7 +426,7 @@ class AgendaPayment {
       // Send the summary message
       this.bot.sendMessage(isInseted.chatId, paymentSummary, {
         message_thread_id: agendaTopicThreadId,
-        parse_mode: "Markdown",
+        parse_mode: "HTML",
         reply_markup: {
           remove_keyboard: true,
         },

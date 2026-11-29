@@ -121,7 +121,7 @@ class SomeonePaid {
       this.bot.editMessageText(formattedAgenda, {
         chat_id: msg.chat.id,
         message_id: msg.message_id,
-        parse_mode: "Markdown",
+        parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [[]],
           remove_keyboard: true,
@@ -142,7 +142,7 @@ class SomeonePaid {
       this.bot.sendMessage(updateAgenda.chatId, formattedAgenda, {
         message_thread_id: paidTopicThreadId,
         message_id: updateAgenda.messageThreadId,
-        parse_mode: "Markdown",
+        parse_mode: "HTML",
       });
     } else {
       this.bot.sendMessage(

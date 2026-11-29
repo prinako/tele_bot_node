@@ -12,7 +12,9 @@ export async function runBot({ bot, client, flows }, {
   // Register lifecycle only at explicit startup. handleUpdate() in tests has no timers.
   const resources = Object.assign(async (_ctx, next) => next(), {
     init() { if (!stopping) scheduler = createSchedule(client); },
-    async close() { await scheduler?.task?.destroy(); },
+    // The scheduler owns its own shutdown: it stops future runs *and* waits for a
+    // reminder run already in progress, so the SDK closes only after sends finish.
+    async close() { await scheduler?.close(); },
   });
   bot.use(resources);
   signals.on("SIGINT", stop);

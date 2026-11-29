@@ -64,3 +64,48 @@ test("repeated runs/restarts retain the existing no-durable-history behavior",as
   const restarted=fixture("2026-11-04T12:00:00Z",records);
   await restarted.scheduler._checkIfNeedToNotify(); assert.equal(restarted.messages.length,1);
 });
+
+// Shutdown must not cut a reminder run short (see SchedulesEveryday.close).
+function gatedScheduler() {
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const sent=[];
+  let fire;
+  let destroyed=0;
+  const scheduler=new SchedulesEveryday({async sendMessage(chat){sent.push(chat);}},{
+    now:()=>new Date("2026-11-04T12:00:00Z"),
+    // The run stays "in progress" until the test releases the gate.
+    loadAgendas:async()=>{await gate;return [agenda("04/11/2026")];},
+    schedule:(_expr,fn)=>{fire=fn;return {destroy(){destroyed++;}};},
+  });
+  return {scheduler,sent,release,fire:()=>fire(),get destroyed(){return destroyed;}};
+}
+
+test("close waits for an in-progress reminder run before resolving",async()=>{
+  const f=gatedScheduler();
+  f.fire();
+  let closed=false;
+  const closing=f.scheduler.close().then(()=>{closed=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.destroyed,1,"no new runs are scheduled once closing starts");
+  assert.equal(closed,false,"close must not resolve while reminders are still sending");
+  f.release();
+  await closing;
+  assert.deepEqual(f.sent,[-10],"the in-progress run finished its sends");
+  assert.equal(f.scheduler.currentRun,null);
+});
+
+test("close gives up after its timeout so a hung run cannot block shutdown",async()=>{
+  const f=gatedScheduler();
+  f.fire();
+  await f.scheduler.close({timeoutMs:10});
+  assert.equal(f.sent.length,0);
+  f.release();
+});
+
+test("close without a run in progress only stops future runs",async()=>{
+  const f=gatedScheduler();
+  await f.scheduler.close();
+  assert.equal(f.destroyed,1);
+  assert.equal(f.sent.length,0);
+});
