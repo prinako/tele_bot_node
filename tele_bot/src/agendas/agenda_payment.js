@@ -1,5 +1,6 @@
 import { moneyToCents, formatCents, equalShareCents } from "../utilities/money.js";
 import moment from "moment";
+import { belemToday, nextDueYear } from "../utilities/calendar.js";
 import agendaFormatter from "../utilities/agenda_formatter.js";
 import getMemberName from "../utilities/get_member_name.js";
 import generateBankKeyboard from "../utilities/generate_banks_keyboard.js";
@@ -20,8 +21,10 @@ class AgendaPayment {
    * @param {TelegramBot} bot - The Telegram bot instance.
    * @return {void}
    */
-  constructor(bot) {
+  constructor(bot, { now = () => new Date() } = {}) {
     this.bot = bot; // Store the bot instance
+    this.now = now;
+    this._selectedYear = null;
 
     // Initialize state properties
     this._stage = "selectInstallation";
@@ -77,6 +80,16 @@ class AgendaPayment {
    */
   get selectedDay() {
     return this._selectedDay;
+  }
+
+  /**
+   * @return {number|null} the due-date year resolved when the month was selected
+   */
+  get selectedYear() {
+    return this._selectedYear;
+  }
+  set selectedYear(v) {
+    this._selectedYear = v;
   }
 
   /**
@@ -333,16 +346,17 @@ class AgendaPayment {
    * Generates a keyboard for selecting days of a given month.
    * @param {number} year - The year to generate the days for.
    * @param {number|string} month - The month to generate the days for. Can be a number (1-12) or a string (e.g. 'January').
+   * @param {number} firstDay - The earliest selectable day (past days of the current month are omitted).
    * @return {Object[][]} a 2D array of objects where each object has a text and a callback_data property.
    * The outer array is the calendar, and the inner arrays are the weeks.
    */
-  generateDayKeyboard(year, month) {
+  generateDayKeyboard(year, month, firstDay = 1) {
     const daysInMonth = moment(`${year}-${month}`, "YYYY-MM").daysInMonth();
     const calendar = [];
 
     // Add days of the month to the keyboard, grouped in rows of 7
     let week = [];
-    for (let day = 1; day <= daysInMonth; day++) {
+    for (let day = firstDay; day <= daysInMonth; day++) {
       // Format the day as a two-digit string (e.g. '01', '02', etc.)
       const dayString = day < 10 ? `0${day}` : day.toString();
 
@@ -379,7 +393,7 @@ class AgendaPayment {
       process.env.BILLS_THREAD_ID ||
       null;
     const dueDate =
-      `${this.selectedDay}/${this.selectedMonth}/${moment().year()}`;
+      `${this.selectedDay}/${this.selectedMonth}/${this.selectedYear}`;
     const dataToDB = {
       chatId: this.selectedChatId,
       senderId: userId,
@@ -721,17 +735,25 @@ class AgendaPayment {
 
   handleMonthSelection(data) {
     const selectedMonth = data.split("_")[1];
-    this.selectedMonth = moment().month(selectedMonth).format("MM");
+    const month = moment.months().indexOf(selectedMonth) + 1;
+    if (month < 1) return false;
+
+    // Resolve the year in Belem so creation and reminders agree on "today".
+    const today = belemToday(this.now());
+    const year = nextDueYear(month, today);
+    const firstDay = year === today.year && month === today.month ? today.day : 1;
+
+    this.selectedMonth = String(month).padStart(2, "0");
+    this.selectedYear = year;
     this.stage = "selectDay";
 
-    const year = moment().year();
     this.bot.editMessageText(
-      `You selected the month of ${selectedMonth}. Now select the day:`,
+      `You selected the month of ${selectedMonth} ${year}. Now select the day:`,
       {
         chat_id: this.chat_id,
         message_id: this.message_id,
         reply_markup: {
-          inline_keyboard: this.generateDayKeyboard(year, this.selectedMonth),
+          inline_keyboard: this.generateDayKeyboard(year, this.selectedMonth, firstDay),
         },
       },
     );
