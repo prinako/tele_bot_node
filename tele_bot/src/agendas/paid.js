@@ -1,5 +1,6 @@
 import allAgendaAsKeyboard from "../utilities/all_agenda_as_keyboard.js";
 import agendaFormatter from "../utilities/agenda_formatter.js";
+import { escapeHtml } from "../utilities/telegram_html.js";
 import {
   getBotInstallation,
   updateAgendaPayment,
@@ -53,12 +54,14 @@ class paid {
       callbackQuery.from.id,
     );
     if (updateAgenda) {
+      // HTML with escaped values: the title is user-typed and could otherwise
+      // break the message formatting (see utilities/telegram_html.js).
       const alert =
-        `A conta deª *${updateAgenda.title}* no valor de *${updateAgenda.amount}* com vencimento para *${updateAgenda.date}* foi marcada como paga. ✅`;
+        `A conta deª <b>${escapeHtml(updateAgenda.title)}</b> no valor de <b>${escapeHtml(updateAgenda.amount)}</b> com vencimento para <b>${escapeHtml(updateAgenda.date)}</b> foi marcada como paga. ✅`;
       this.bot.editMessageText(alert, {
         chat_id: msg.chat.id,
         message_id: msg.message_id,
-        parse_mode: "Markdown",
+        parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [[]],
           remove_keyboard: true,
@@ -79,7 +82,7 @@ class paid {
       this.bot.sendMessage(updateAgenda.chatId, alert, {
         message_thread_id: paidTopicThreadId,
         message_id: updateAgenda.messageThreadId,
-        parse_mode: "Markdown",
+        parse_mode: "HTML",
       });
     }
     // await updateAgendaPayment(this.selectedAgendaId, data, (updateAgenda) => {
