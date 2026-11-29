@@ -1,4 +1,5 @@
 import getMemberName from "./get_member_name.js";
+import { escapeHtml } from "./telegram_html.js";
 
 /**
  * Checks if a member has paid.
@@ -21,23 +22,26 @@ function memberPaid(member = {}) {
  */
 export default function agendaFormatter(agenda) {
   const members = Array.isArray(agenda.members) ? agenda.members : [];
+  // Output is Telegram HTML: every value below may contain user-typed text, so
+  // each one is escaped. Send the result with parse_mode "HTML".
   const memberLines = members.length > 0
     ? members
       .filter((member) => member.isResponsible !== false)
       .map((member) =>
-        `${getMemberName(member)} ${memberPaid(member) ? " ✅" : "  ❌"}`
+        `${escapeHtml(getMemberName(member))} ${memberPaid(member) ? " ✅" : "  ❌"}`
       )
       .join(" \n")
     : `Pago ${agenda.isPaid ? " ✅" : "  ❌"}`;
 
-  return `⚠️⚠️ *ATTENTION ${agenda.title.toUpperCase()} BILL* ⚠️⚠️\n\n` +
-    `R$ ${agenda.amount} \n\n` +
-    `Total das cotas: R$ ${agenda.allocatedAmount ?? agenda.amount}\n` +
-    `Excedente de arredondamento: R$ ${agenda.surplusAmount ?? "0.00"}\n\n` +
-    `*Vencimento:* ${agenda.date}\n\n` +
-    `Descrição da fatura: ${agenda.description}\n\n` +
+  // Uppercase before escaping so entities such as &amp; are not turned into &AMP;.
+  return `⚠️⚠️ <b>ATTENTION ${escapeHtml(String(agenda.title ?? "").toUpperCase())} BILL</b> ⚠️⚠️\n\n` +
+    `R$ ${escapeHtml(agenda.amount)} \n\n` +
+    `Total das cotas: R$ ${escapeHtml(agenda.allocatedAmount ?? agenda.amount)}\n` +
+    `Excedente de arredondamento: R$ ${escapeHtml(agenda.surplusAmount ?? "0.00")}\n\n` +
+    `<b>Vencimento:</b> ${escapeHtml(agenda.date)}\n\n` +
+    `Descrição da fatura: ${escapeHtml(agenda.description)}\n\n` +
     `⚠️ Favor informar, na descrição do pagamento, o nome da fatura correspondente. Obrigado! ⚠️\n\n` +
-    `Pix Chave (${agenda.bank}): \`${agenda.pix}\`\n\n` +
+    `Pix Chave (${escapeHtml(agenda.bank)}): <code>${escapeHtml(agenda.pix)}</code>\n\n` +
     `--------------------------------\n` +
     `${memberLines}\n` +
     `--------------------------------\n\n`;
