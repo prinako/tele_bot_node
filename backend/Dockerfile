@@ -1,4 +1,4 @@
-FROM node:26.13-bookworm-slim
+FROM node:26.13.0-bookworm-slim
 
 LABEL maintainer="mail@prinako.online"
 LABEL version="3.2.1"
@@ -20,4 +20,11 @@ COPY . .
 
 EXPOSE 3000
 
-CMD ["npm", "start"]
+# Run as the image's unprivileged "node" user (task 5). Application files stay
+# root-owned and read-only to it: the service never writes to its filesystem.
+USER node
+
+# Exec form starting Node directly, so SIGTERM from `docker stop` reaches Node
+# (PID 1) and triggers its graceful shutdown handler. Under `npm start`, npm was
+# PID 1. The dev overlay overrides this with `npm run dev`.
+CMD ["node", "src/server.js"]
